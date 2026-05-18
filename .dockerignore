@@ -1,0 +1,7 @@
+.git
+.idea
+.worktrees
+bin
+build
+tmp
+postgres_data

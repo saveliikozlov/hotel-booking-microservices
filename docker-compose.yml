@@ -1,60 +1,74 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     environment:
-      POSTGRES_DB: bookingdb
       POSTGRES_USER: booking
-      POSTGRES_PASSWORD: booking123
+      POSTGRES_PASSWORD: booking
+      POSTGRES_DB: booking
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U booking -d bookingdb"]
+      test: ["CMD-SHELL", "pg_isready -U booking -d booking"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+
+  migrate:
+    image: migrate/migrate:v4.18.3
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./migrations:/migrations:ro
+    command: ["-path", "/migrations", "-database", "postgres://booking:booking@postgres:5432/booking?sslmode=disable", "up"]
+    restart: "no"
 
   hotel-service:
     build:
-      context: ./src
-      dockerfile: HotelService/Dockerfile
-    ports:
-      - "5001:8080"
-    environment:
-      - ConnectionStrings__BookingDb=Host=postgres;Port=5432;Database=bookingdb;Username=booking;Password=booking123
-      - ASPNETCORE_ENVIRONMENT=Development
+      context: .
+      args:
+        SERVICE: hotel-service
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PORT: "5001"
+      DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
+      BOOKING_SERVICE_URL: http://booking-service:5002
+    ports:
+      - "5001:5001"
 
   booking-service:
     build:
-      context: ./src
-      dockerfile: BookingService/Dockerfile
-    ports:
-      - "5002:8080"
-    environment:
-      - ConnectionStrings__BookingDb=Host=postgres;Port=5432;Database=bookingdb;Username=booking;Password=booking123
-      - Services__HotelService=http://hotel-service:8080
-      - Services__GuestService=http://guest-service:8080
-      - ASPNETCORE_ENVIRONMENT=Development
+      context: .
+      args:
+        SERVICE: booking-service
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PORT: "5002"
+      DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
+      HOTEL_SERVICE_URL: http://hotel-service:5001
+      GUEST_SERVICE_URL: http://guest-service:5003
+    ports:
+      - "5002:5002"
 
   guest-service:
     build:
-      context: ./src
-      dockerfile: GuestService/Dockerfile
-    ports:
-      - "5003:8080"
-    environment:
-      - ConnectionStrings__BookingDb=Host=postgres;Port=5432;Database=bookingdb;Username=booking;Password=booking123
-      - ASPNETCORE_ENVIRONMENT=Development
+      context: .
+      args:
+        SERVICE: guest-service
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PORT: "5003"
+      DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
+    ports:
+      - "5003:5003"
 
 volumes:
   postgres_data:
