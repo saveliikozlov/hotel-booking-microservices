@@ -1,0 +1,143 @@
+basePath: /
+definitions:
+  guest.Guest:
+    properties:
+      createdAt:
+        type: string
+      email:
+        type: string
+      firstName:
+        type: string
+      id:
+        type: string
+      lastName:
+        type: string
+      phone:
+        type: string
+    type: object
+  guest.GuestInput:
+    properties:
+      email:
+        type: string
+      firstName:
+        type: string
+      lastName:
+        type: string
+      phone:
+        type: string
+    type: object
+info:
+  contact: {}
+  description: Guest profile service.
+  title: Guest Service API
+  version: "1.0"
+paths:
+  /api/guests:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/guest.Guest'
+            type: array
+      summary: List guests
+      tags:
+      - guests
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Guest input
+        in: body
+        name: guest
+        required: true
+        schema:
+          $ref: '#/definitions/guest.GuestInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/guest.Guest'
+      summary: Create guest
+      tags:
+      - guests
+  /api/guests/{id}:
+    delete:
+      parameters:
+      - description: Guest ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: ""
+      summary: Delete guest
+      tags:
+      - guests
+    get:
+      parameters:
+      - description: Guest ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/guest.Guest'
+      summary: Get guest
+      tags:
+      - guests
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Guest ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Guest input
+        in: body
+        name: guest
+        required: true
+        schema:
+          $ref: '#/definitions/guest.GuestInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/guest.Guest'
+      summary: Update guest
+      tags:
+      - guests
+  /api/guests/by-email:
+    get:
+      parameters:
+      - description: Email
+        in: query
+        name: email
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/guest.Guest'
+      summary: Get guest by email
+      tags:
+      - guests
+swagger: "2.0"

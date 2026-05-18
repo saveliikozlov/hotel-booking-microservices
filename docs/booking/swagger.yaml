@@ -1,0 +1,203 @@
+basePath: /
+definitions:
+  booking.Availability:
+    properties:
+      available:
+        type: boolean
+      checkInDate:
+        type: string
+      checkOutDate:
+        type: string
+      roomId:
+        type: string
+    type: object
+  booking.Booking:
+    properties:
+      checkInDate:
+        type: string
+      checkOutDate:
+        type: string
+      createdAt:
+        type: string
+      expiresAt:
+        type: string
+      guestIds:
+        items:
+          type: string
+        type: array
+      id:
+        type: string
+      roomId:
+        type: string
+      status:
+        type: string
+      totalPriceCents:
+        type: integer
+    type: object
+  booking.CreateInput:
+    properties:
+      checkInDate:
+        type: string
+      checkOutDate:
+        type: string
+      guestIds:
+        items:
+          type: string
+        type: array
+      roomId:
+        type: string
+    type: object
+info:
+  contact: {}
+  description: Booking workflow service.
+  title: Booking Service API
+  version: "1.0"
+paths:
+  /api/bookings:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/booking.Booking'
+            type: array
+      summary: List bookings
+      tags:
+      - bookings
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Booking input
+        in: body
+        name: booking
+        required: true
+        schema:
+          $ref: '#/definitions/booking.CreateInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/booking.Booking'
+      summary: Create pending booking
+      tags:
+      - bookings
+  /api/bookings/{id}:
+    delete:
+      parameters:
+      - description: Booking ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: ""
+      summary: Delete booking
+      tags:
+      - bookings
+    get:
+      parameters:
+      - description: Booking ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/booking.Booking'
+      summary: Get booking
+      tags:
+      - bookings
+  /api/bookings/{id}/cancel:
+    patch:
+      parameters:
+      - description: Booking ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/booking.Booking'
+      summary: Cancel booking
+      tags:
+      - bookings
+  /api/bookings/{id}/complete:
+    patch:
+      parameters:
+      - description: Booking ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/booking.Booking'
+      summary: Complete booking
+      tags:
+      - bookings
+  /api/bookings/{id}/confirm:
+    patch:
+      parameters:
+      - description: Booking ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/booking.Booking'
+      summary: Confirm booking
+      tags:
+      - bookings
+  /api/bookings/availability:
+    get:
+      parameters:
+      - description: Room ID
+        in: query
+        name: roomId
+        required: true
+        type: string
+      - description: Check-in date YYYY-MM-DD
+        in: query
+        name: checkIn
+        required: true
+        type: string
+      - description: Check-out date YYYY-MM-DD
+        in: query
+        name: checkOut
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/booking.Availability'
+      summary: Check booking-derived room availability
+      tags:
+      - bookings
+swagger: "2.0"
