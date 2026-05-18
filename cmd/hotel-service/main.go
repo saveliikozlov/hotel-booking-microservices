@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
+	"os/signal"
+	"syscall"
 	"time"
 
 	_ "booking/docs/hotel"
@@ -25,13 +28,13 @@ func main() {
 	if err := cfg.RequireDatabaseURL(); err != nil {
 		log.Fatal(err)
 	}
-	if cfg.BookingServiceURL == "" {
-		log.Fatal("BOOKING_SERVICE_URL is required")
-	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	pool, err := db.Connect(connectCtx, cfg.DatabaseURL)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -43,9 +46,27 @@ func main() {
 	swagger.Register(router)
 
 	repo := hotel.NewRepository(pool)
-	handler := hotel.NewHandler(repo, hotel.NewHTTPBookingClient(cfg.BookingServiceURL))
+	handler := hotel.NewHandler(repo)
 	handler.RegisterRoutes(router)
 
-	log.Printf("hotel-service listening on %s", cfg.Addr())
-	log.Fatal(http.ListenAndServe(cfg.Addr(), router))
+	srv := &http.Server{
+		Addr:              cfg.Addr(),
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	go func() {
+		log.Printf("hotel-service listening on %s", cfg.Addr())
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("hotel-service shutting down")
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelShutdown()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("shutdown error: %v", err)
+	}
 }

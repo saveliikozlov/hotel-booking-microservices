@@ -2,6 +2,7 @@ package guest
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -36,7 +37,7 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	guests, err := h.repo.List(r.Context())
 	if err != nil {
-		internalError(w)
+		internalError(w, r, "list guests", err)
 		return
 	}
 	httpjson.WriteJSON(w, http.StatusOK, guests)
@@ -55,7 +56,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g, err := h.repo.Get(r.Context(), id)
-	writeResult(w, g, err)
+	writeResult(w, r, g, err)
 }
 
 // getByEmail godoc
@@ -72,7 +73,7 @@ func (h *Handler) getByEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g, err := h.repo.GetByEmail(r.Context(), email)
-	writeResult(w, g, err)
+	writeResult(w, r, g, err)
 }
 
 // create godoc
@@ -94,7 +95,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g, err := h.repo.Create(r.Context(), input)
-	writeCreated(w, g, err)
+	writeCreated(w, r, g, err)
 }
 
 // update godoc
@@ -121,7 +122,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g, err := h.repo.Update(r.Context(), id, input)
-	writeResult(w, g, err)
+	writeResult(w, r, g, err)
 }
 
 // delete godoc
@@ -135,7 +136,7 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeDelete(w, h.repo.Delete(r.Context(), id))
+	writeDelete(w, r, h.repo.Delete(r.Context(), id))
 }
 
 func parseID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
@@ -147,41 +148,42 @@ func parseID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return id, true
 }
 
-func writeResult(w http.ResponseWriter, value any, err error) {
+func writeResult(w http.ResponseWriter, r *http.Request, value any, err error) {
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	httpjson.WriteJSON(w, http.StatusOK, value)
 }
 
-func writeCreated(w http.ResponseWriter, value any, err error) {
+func writeCreated(w http.ResponseWriter, r *http.Request, value any, err error) {
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	httpjson.WriteJSON(w, http.StatusCreated, value)
 }
 
-func writeDelete(w http.ResponseWriter, err error) {
+func writeDelete(w http.ResponseWriter, r *http.Request, err error) {
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func writeErr(w http.ResponseWriter, err error) {
+func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
 	case errors.Is(err, ErrReferenced), errors.Is(err, ErrDuplicate):
 		httpjson.WriteError(w, http.StatusConflict, "conflict", err.Error())
 	default:
-		internalError(w)
+		internalError(w, r, "request failed", err)
 	}
 }
 
-func internalError(w http.ResponseWriter) {
+func internalError(w http.ResponseWriter, r *http.Request, msg string, err error) {
+	slog.Error(msg, "error", err, "method", r.Method, "path", r.URL.Path)
 	httpjson.WriteError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 }

@@ -2,6 +2,7 @@ package booking
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -42,7 +43,7 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	bookings, err := h.repo.List(r.Context())
 	if err != nil {
-		internalError(w)
+		internalError(w, r, "list bookings", err)
 		return
 	}
 	httpjson.WriteJSON(w, http.StatusOK, bookings)
@@ -61,7 +62,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	booking, err := h.repo.Get(r.Context(), id)
-	writeResult(w, booking, err)
+	writeResult(w, r, booking, err)
 }
 
 // create godoc
@@ -79,7 +80,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created, err := h.service.Create(r.Context(), input, time.Now().UTC())
-	writeCreated(w, created, err)
+	writeCreated(w, r, created, err)
 }
 
 // availability godoc
@@ -107,7 +108,7 @@ func (h *Handler) availability(w http.ResponseWriter, r *http.Request) {
 	}
 	overlap, err := h.repo.HasActiveOverlap(r.Context(), roomID, checkIn, checkOut, now)
 	if err != nil {
-		internalError(w)
+		internalError(w, r, "check availability", err)
 		return
 	}
 	httpjson.WriteJSON(w, http.StatusOK, Availability{
@@ -131,7 +132,7 @@ func (h *Handler) confirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.repo.Confirm(r.Context(), id, time.Now().UTC())
-	writeResult(w, result, err)
+	writeResult(w, r, result, err)
 }
 
 // cancel godoc
@@ -147,7 +148,7 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.repo.Cancel(r.Context(), id)
-	writeResult(w, result, err)
+	writeResult(w, r, result, err)
 }
 
 // complete godoc
@@ -163,7 +164,7 @@ func (h *Handler) complete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.repo.Complete(r.Context(), id)
-	writeResult(w, result, err)
+	writeResult(w, r, result, err)
 }
 
 // delete godoc
@@ -177,7 +178,7 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeDelete(w, h.repo.Delete(r.Context(), id))
+	writeDelete(w, r, h.repo.Delete(r.Context(), id))
 }
 
 func parseID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
@@ -189,31 +190,31 @@ func parseID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return id, true
 }
 
-func writeResult(w http.ResponseWriter, value any, err error) {
+func writeResult(w http.ResponseWriter, r *http.Request, value any, err error) {
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	httpjson.WriteJSON(w, http.StatusOK, value)
 }
 
-func writeCreated(w http.ResponseWriter, value any, err error) {
+func writeCreated(w http.ResponseWriter, r *http.Request, value any, err error) {
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	httpjson.WriteJSON(w, http.StatusCreated, value)
 }
 
-func writeDelete(w http.ResponseWriter, err error) {
+func writeDelete(w http.ResponseWriter, r *http.Request, err error) {
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func writeErr(w http.ResponseWriter, err error) {
+func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	var validationErr ValidationError
 	switch {
 	case errors.As(err, &validationErr):
@@ -233,10 +234,11 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrReferenced), errors.Is(err, ErrExpiredPending), errors.Is(err, ErrInvalidTransition):
 		httpjson.WriteError(w, http.StatusConflict, "conflict", err.Error())
 	default:
-		internalError(w)
+		internalError(w, r, "request failed", err)
 	}
 }
 
-func internalError(w http.ResponseWriter) {
+func internalError(w http.ResponseWriter, r *http.Request, msg string, err error) {
+	slog.Error(msg, "error", err, "method", r.Method, "path", r.URL.Path)
 	httpjson.WriteError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 }

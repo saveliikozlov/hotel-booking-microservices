@@ -106,7 +106,6 @@ Main endpoints:
 - `DELETE /api/hotels/{id}`
 - `GET /api/rooms`
 - `GET /api/rooms/{id}`
-- `GET /api/rooms/{id}/availability?checkIn=YYYY-MM-DD&checkOut=YYYY-MM-DD`
 - `POST /api/rooms`
 - `PUT /api/rooms/{id}`
 - `DELETE /api/rooms/{id}`
@@ -162,9 +161,9 @@ Main endpoints:
 
 This repository keeps one Go module and three service entrypoints:
 
-- [cmd/hotel-service/main.go](/Users/david/GolandProjects/booking/cmd/hotel-service/main.go)
-- [cmd/booking-service/main.go](/Users/david/GolandProjects/booking/cmd/booking-service/main.go)
-- [cmd/guest-service/main.go](/Users/david/GolandProjects/booking/cmd/guest-service/main.go)
+- [cmd/hotel-service/main.go](cmd/hotel-service/main.go)
+- [cmd/booking-service/main.go](cmd/booking-service/main.go)
+- [cmd/guest-service/main.go](cmd/guest-service/main.go)
 
 Supporting code is grouped under `internal/`:
 
@@ -177,11 +176,14 @@ Cross-service calls are synchronous HTTP:
 
 - BookingService calls HotelService for room details.
 - BookingService calls GuestService to validate guests.
-- HotelService calls BookingService for booking-derived availability.
+
+Room availability is owned by BookingService (`GET /api/bookings/availability`).
+HotelService no longer proxies it, so there is no circular dependency between
+the two services.
 
 ## Database
 
-The shared schema is defined in [migrations/000001_init.up.sql](/Users/david/GolandProjects/booking/migrations/000001_init.up.sql).
+The shared schema is defined in [migrations/000001_init.up.sql](migrations/000001_init.up.sql).
 
 Core tables:
 
@@ -213,4 +215,4 @@ The integration tests use Testcontainers and require Docker.
 
 - The root `Dockerfile` is shared by all three services and selected via the `SERVICE` build arg from `docker-compose.yml`.
 - This project is optimized for local development and architecture exploration rather than production deployment.
-- The detailed domain description lives in [DOMAIN_OVERVIEW.md](/Users/david/GolandProjects/booking/DOMAIN_OVERVIEW.md).
+- The detailed domain description lives in [DOMAIN_OVERVIEW.md](DOMAIN_OVERVIEW.md).

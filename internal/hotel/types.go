@@ -25,13 +25,6 @@ type Room struct {
 	MaxGuests          int       `json:"maxGuests"`
 }
 
-type Availability struct {
-	RoomID       uuid.UUID `json:"roomId"`
-	CheckInDate  string    `json:"checkInDate"`
-	CheckOutDate string    `json:"checkOutDate"`
-	Available    bool      `json:"available"`
-}
-
 type HotelInput struct {
 	Name        string `json:"name"`
 	Address     string `json:"address"`

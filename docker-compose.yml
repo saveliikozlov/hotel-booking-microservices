@@ -36,7 +36,6 @@ services:
     environment:
       PORT: "5001"
       DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
-      BOOKING_SERVICE_URL: http://booking-service:5002
     ports:
       - "5001:5001"
 

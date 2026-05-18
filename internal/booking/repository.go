@@ -2,6 +2,7 @@ package booking
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"time"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+const expirePendingLockKey int64 = 0x426F6F6B45787069 // "BookExpi"
 
 var (
 	ErrNotFound   = errors.New("not found")
@@ -79,6 +82,28 @@ func (r *Repository) CreatePending(ctx context.Context, roomID uuid.UUID, checkI
 		return Booking{}, err
 	}
 	defer tx.Rollback(ctx)
+
+	// Serialize concurrent CreatePending calls for the same room so the
+	// overlap check + insert cannot race. Lock is released at txn end.
+	if _, err = tx.Exec(ctx, `select pg_advisory_xact_lock($1)`, roomLockKey(roomID)); err != nil {
+		return Booking{}, err
+	}
+
+	var overlap bool
+	err = tx.QueryRow(ctx, `
+		select exists (
+			select 1 from bookings
+			where room_id=$1
+			  and check_in_date < $3
+			  and check_out_date > $2
+			  and (status = 'Confirmed' or (status = 'Pending' and expires_at > $4))
+		)`, roomID, checkIn, checkOut, now).Scan(&overlap)
+	if err != nil {
+		return Booking{}, err
+	}
+	if overlap {
+		return Booking{}, ErrConflict
+	}
 
 	id := uuid.New()
 	expiresAt := now.Add(PendingBookingTTL)
@@ -175,12 +200,35 @@ func (r *Repository) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
+// ExpirePending marks expired Pending bookings as Expired. It uses a Postgres
+// advisory lock so that when multiple replicas run the cleanup ticker, only one
+// performs the update per tick; the others observe lock contention and skip.
+// Returns (0, nil) when the lock could not be acquired.
 func (r *Repository) ExpirePending(ctx context.Context, now time.Time) (int64, error) {
-	tag, err := r.db.Exec(ctx, `update bookings set status='Expired' where status='Pending' and expires_at <= $1`, now)
+	conn, err := r.db.Acquire(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Release()
+
+	var acquired bool
+	if err := conn.QueryRow(ctx, `select pg_try_advisory_lock($1)`, expirePendingLockKey).Scan(&acquired); err != nil {
+		return 0, err
+	}
+	if !acquired {
+		return 0, nil
+	}
+	defer conn.Exec(ctx, `select pg_advisory_unlock($1)`, expirePendingLockKey)
+
+	tag, err := conn.Exec(ctx, `update bookings set status='Expired' where status='Pending' and expires_at <= $1`, now)
 	if err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+func roomLockKey(roomID uuid.UUID) int64 {
+	return int64(binary.BigEndian.Uint64(roomID[:8]))
 }
 
 func (r *Repository) getStored(ctx context.Context, id uuid.UUID) (storedBooking, error) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os/signal"
@@ -55,6 +56,24 @@ func main() {
 	handler := booking.NewHandler(repo, booking.NewHTTPHotelClient(cfg.HotelServiceURL), booking.NewHTTPGuestClient(cfg.GuestServiceURL))
 	handler.RegisterRoutes(router)
 
-	log.Printf("booking-service listening on %s", cfg.Addr())
-	log.Fatal(http.ListenAndServe(cfg.Addr(), router))
+	srv := &http.Server{
+		Addr:              cfg.Addr(),
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	go func() {
+		log.Printf("booking-service listening on %s", cfg.Addr())
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("booking-service shutting down")
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelShutdown()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("shutdown error: %v", err)
+	}
 }
