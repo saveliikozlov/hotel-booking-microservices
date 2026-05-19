@@ -29,7 +29,6 @@ import (
 // @description Booking workflow service.
 // @BasePath /
 func main() {
-	// TEST LINE TO TRIGGER CI
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
 	cfg, err := config.LoadBooking()
