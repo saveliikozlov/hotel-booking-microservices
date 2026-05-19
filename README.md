@@ -42,13 +42,6 @@ To remove the database volume as well:
 docker compose down -v
 ```
 
-## Service URLs
-
-- HotelService: `http://localhost:5001`
-- BookingService: `http://localhost:5002`
-- GuestService: `http://localhost:5003`
-- PostgreSQL: `postgres://booking:booking@localhost:5432/booking`
-
 ## Swagger UI
 
 Swagger is enabled for all three services.
@@ -58,34 +51,6 @@ Swagger is enabled for all three services.
 - GuestService: `http://localhost:5003/swagger`
 
 `/swagger` redirects to `/swagger/index.html`, so both forms work.
-
-## Suggested Manual Flow
-
-Once the stack is up:
-
-1. Open HotelService Swagger and inspect hotels and rooms.
-2. Open GuestService Swagger and inspect existing guests.
-3. Check room availability in BookingService for a future date range.
-4. Create a booking in BookingService using an existing room and guest.
-5. Check the same room again in BookingService and confirm it is now unavailable.
-6. Confirm or cancel the booking in BookingService.
-7. Check room availability again in BookingService.
-
-## Seed Data
-
-The migration seeds the database with demo data:
-
-- Hotels:
-  - `Grand Kyiv Hotel`
-  - `Lviv Palace`
-- Rooms:
-  - `101` Single
-  - `102` Double
-  - `301` Suite
-  - `201` Double
-- Guests:
-  - `Oleksii Melnyk`
-  - `Mariia Koval`
 
 ## API Overview
 
@@ -210,8 +175,3 @@ go test -tags=integration ./services/booking/internal/adapters/postgres ./servic
 ```
 
 The integration tests use Testcontainers and require Docker.
-
-## Notes
-
-- Each service has its own Dockerfile under `services/<service>/Dockerfile`.
-- This project is optimized for local development and architecture exploration rather than production deployment.
