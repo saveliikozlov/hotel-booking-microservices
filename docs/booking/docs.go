@@ -31,7 +31,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/booking.Booking"
+                                "$ref": "#/definitions/app.Booking"
                             }
                         }
                     }
@@ -55,7 +55,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/booking.CreateInput"
+                            "$ref": "#/definitions/httptransport.CreateBookingRequest"
                         }
                     }
                 ],
@@ -63,7 +63,7 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/booking.Booking"
+                            "$ref": "#/definitions/app.Booking"
                         }
                     }
                 }
@@ -105,7 +105,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/booking.Availability"
+                            "$ref": "#/definitions/app.Availability"
                         }
                     }
                 }
@@ -133,7 +133,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/booking.Booking"
+                            "$ref": "#/definitions/app.Booking"
                         }
                     }
                 }
@@ -181,7 +181,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/booking.Booking"
+                            "$ref": "#/definitions/app.Booking"
                         }
                     }
                 }
@@ -209,7 +209,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/booking.Booking"
+                            "$ref": "#/definitions/app.Booking"
                         }
                     }
                 }
@@ -237,7 +237,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/booking.Booking"
+                            "$ref": "#/definitions/app.Booking"
                         }
                     }
                 }
@@ -245,7 +245,7 @@ const docTemplate = `{
         }
     },
     "definitions": {
-        "booking.Availability": {
+        "app.Availability": {
             "type": "object",
             "properties": {
                 "available": {
@@ -262,7 +262,7 @@ const docTemplate = `{
                 }
             }
         },
-        "booking.Booking": {
+        "app.Booking": {
             "type": "object",
             "properties": {
                 "checkInDate": {
@@ -297,7 +297,7 @@ const docTemplate = `{
                 }
             }
         },
-        "booking.CreateInput": {
+        "httptransport.CreateBookingRequest": {
             "type": "object",
             "properties": {
                 "checkInDate": {

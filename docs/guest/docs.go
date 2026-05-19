@@ -31,7 +31,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/guest.Guest"
+                                "$ref": "#/definitions/app.Guest"
                             }
                         }
                     }
@@ -55,7 +55,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/guest.GuestInput"
+                            "$ref": "#/definitions/httptransport.CreateGuestRequest"
                         }
                     }
                 ],
@@ -63,7 +63,7 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/guest.Guest"
+                            "$ref": "#/definitions/app.Guest"
                         }
                     }
                 }
@@ -91,7 +91,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/guest.Guest"
+                            "$ref": "#/definitions/app.Guest"
                         }
                     }
                 }
@@ -119,7 +119,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/guest.Guest"
+                            "$ref": "#/definitions/app.Guest"
                         }
                     }
                 }
@@ -149,7 +149,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/guest.GuestInput"
+                            "$ref": "#/definitions/httptransport.UpdateGuestRequest"
                         }
                     }
                 ],
@@ -157,7 +157,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/guest.Guest"
+                            "$ref": "#/definitions/app.Guest"
                         }
                     }
                 }
@@ -185,7 +185,7 @@ const docTemplate = `{
         }
     },
     "definitions": {
-        "guest.Guest": {
+        "app.Guest": {
             "type": "object",
             "properties": {
                 "createdAt": {
@@ -208,7 +208,24 @@ const docTemplate = `{
                 }
             }
         },
-        "guest.GuestInput": {
+        "httptransport.CreateGuestRequest": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "type": "string"
+                },
+                "firstName": {
+                    "type": "string"
+                },
+                "lastName": {
+                    "type": "string"
+                },
+                "phone": {
+                    "type": "string"
+                }
+            }
+        },
+        "httptransport.UpdateGuestRequest": {
             "type": "object",
             "properties": {
                 "email": {

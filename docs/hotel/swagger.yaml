@@ -1,17 +1,6 @@
 basePath: /
 definitions:
-  hotel.Availability:
-    properties:
-      available:
-        type: boolean
-      checkInDate:
-        type: string
-      checkOutDate:
-        type: string
-      roomId:
-        type: string
-    type: object
-  hotel.Hotel:
+  app.Hotel:
     properties:
       address:
         type: string
@@ -25,25 +14,12 @@ definitions:
         type: string
       rooms:
         items:
-          $ref: '#/definitions/hotel.Room'
+          $ref: '#/definitions/app.Room'
         type: array
       starRating:
         type: integer
     type: object
-  hotel.HotelInput:
-    properties:
-      address:
-        type: string
-      city:
-        type: string
-      description:
-        type: string
-      name:
-        type: string
-      starRating:
-        type: integer
-    type: object
-  hotel.Room:
+  app.Room:
     properties:
       hotelId:
         type: string
@@ -58,10 +34,47 @@ definitions:
       type:
         type: string
     type: object
-  hotel.RoomInput:
+  httptransport.CreateHotelRequest:
+    properties:
+      address:
+        type: string
+      city:
+        type: string
+      description:
+        type: string
+      name:
+        type: string
+      starRating:
+        type: integer
+    type: object
+  httptransport.CreateRoomRequest:
     properties:
       hotelId:
         type: string
+      maxGuests:
+        type: integer
+      pricePerNightCents:
+        type: integer
+      roomNumber:
+        type: string
+      type:
+        type: string
+    type: object
+  httptransport.UpdateHotelRequest:
+    properties:
+      address:
+        type: string
+      city:
+        type: string
+      description:
+        type: string
+      name:
+        type: string
+      starRating:
+        type: integer
+    type: object
+  httptransport.UpdateRoomRequest:
+    properties:
       maxGuests:
         type: integer
       pricePerNightCents:
@@ -86,7 +99,7 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/hotel.Hotel'
+              $ref: '#/definitions/app.Hotel'
             type: array
       summary: List hotels
       tags:
@@ -100,14 +113,14 @@ paths:
         name: hotel
         required: true
         schema:
-          $ref: '#/definitions/hotel.HotelInput'
+          $ref: '#/definitions/httptransport.CreateHotelRequest'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/hotel.Hotel'
+            $ref: '#/definitions/app.Hotel'
       summary: Create hotel
       tags:
       - hotels
@@ -138,7 +151,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/hotel.Hotel'
+            $ref: '#/definitions/app.Hotel'
       summary: Get hotel
       tags:
       - hotels
@@ -156,14 +169,14 @@ paths:
         name: hotel
         required: true
         schema:
-          $ref: '#/definitions/hotel.HotelInput'
+          $ref: '#/definitions/httptransport.UpdateHotelRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/hotel.Hotel'
+            $ref: '#/definitions/app.Hotel'
       summary: Update hotel
       tags:
       - hotels
@@ -181,7 +194,7 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/hotel.Room'
+              $ref: '#/definitions/app.Room'
             type: array
       summary: List rooms
       tags:
@@ -195,14 +208,14 @@ paths:
         name: room
         required: true
         schema:
-          $ref: '#/definitions/hotel.RoomInput'
+          $ref: '#/definitions/httptransport.CreateRoomRequest'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/hotel.Room'
+            $ref: '#/definitions/app.Room'
       summary: Create room
       tags:
       - rooms
@@ -233,7 +246,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/hotel.Room'
+            $ref: '#/definitions/app.Room'
       summary: Get room
       tags:
       - rooms
@@ -251,43 +264,15 @@ paths:
         name: room
         required: true
         schema:
-          $ref: '#/definitions/hotel.RoomInput'
+          $ref: '#/definitions/httptransport.UpdateRoomRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/hotel.Room'
+            $ref: '#/definitions/app.Room'
       summary: Update room
-      tags:
-      - rooms
-  /api/rooms/{id}/availability:
-    get:
-      parameters:
-      - description: Room ID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Check-in date YYYY-MM-DD
-        in: query
-        name: checkIn
-        required: true
-        type: string
-      - description: Check-out date YYYY-MM-DD
-        in: query
-        name: checkOut
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/hotel.Availability'
-      summary: Check room availability
       tags:
       - rooms
 swagger: "2.0"

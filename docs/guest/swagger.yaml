@@ -1,6 +1,6 @@
 basePath: /
 definitions:
-  guest.Guest:
+  app.Guest:
     properties:
       createdAt:
         type: string
@@ -15,7 +15,18 @@ definitions:
       phone:
         type: string
     type: object
-  guest.GuestInput:
+  httptransport.CreateGuestRequest:
+    properties:
+      email:
+        type: string
+      firstName:
+        type: string
+      lastName:
+        type: string
+      phone:
+        type: string
+    type: object
+  httptransport.UpdateGuestRequest:
     properties:
       email:
         type: string
@@ -41,7 +52,7 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/guest.Guest'
+              $ref: '#/definitions/app.Guest'
             type: array
       summary: List guests
       tags:
@@ -55,14 +66,14 @@ paths:
         name: guest
         required: true
         schema:
-          $ref: '#/definitions/guest.GuestInput'
+          $ref: '#/definitions/httptransport.CreateGuestRequest'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/guest.Guest'
+            $ref: '#/definitions/app.Guest'
       summary: Create guest
       tags:
       - guests
@@ -93,7 +104,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/guest.Guest'
+            $ref: '#/definitions/app.Guest'
       summary: Get guest
       tags:
       - guests
@@ -111,14 +122,14 @@ paths:
         name: guest
         required: true
         schema:
-          $ref: '#/definitions/guest.GuestInput'
+          $ref: '#/definitions/httptransport.UpdateGuestRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/guest.Guest'
+            $ref: '#/definitions/app.Guest'
       summary: Update guest
       tags:
       - guests
@@ -136,7 +147,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/guest.Guest'
+            $ref: '#/definitions/app.Guest'
       summary: Get guest by email
       tags:
       - guests

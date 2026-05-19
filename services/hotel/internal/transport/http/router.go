@@ -1,0 +1,28 @@
+package httptransport
+
+import (
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+
+func RegisterRoutes(r chi.Router, handler *Handler) {
+	r.Route("/", func(r chi.Router) {
+		r.Use(middleware.RequestID, middleware.RealIP, middleware.Logger, middleware.Recoverer)
+		r.Get("/api/hotels", handler.listHotels)
+		r.Post("/api/hotels", handler.createHotel)
+		r.Get("/api/hotels/{id}", handler.getHotel)
+		r.Put("/api/hotels/{id}", handler.updateHotel)
+		r.Delete("/api/hotels/{id}", handler.deleteHotel)
+		r.Get("/api/rooms", handler.listRooms)
+		r.Post("/api/rooms", handler.createRoom)
+		r.Get("/api/rooms/{id}", handler.getRoom)
+		r.Put("/api/rooms/{id}", handler.updateRoom)
+		r.Delete("/api/rooms/{id}", handler.deleteRoom)
+	})
+}
+
+func NewRouter(service Service) chi.Router {
+	r := chi.NewRouter()
+	RegisterRoutes(r, NewHandler(service))
+	return r
+}

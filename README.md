@@ -2,7 +2,7 @@
 
 Small Go-based hotel booking system split into three HTTP services:
 
-- `hotel-service`: hotels, rooms, public room availability
+- `hotel-service`: hotels and rooms
 - `booking-service`: bookings, booking lifecycle, overlap rules
 - `guest-service`: guest profiles
 
@@ -65,11 +65,11 @@ Once the stack is up:
 
 1. Open HotelService Swagger and inspect hotels and rooms.
 2. Open GuestService Swagger and inspect existing guests.
-3. Check room availability in HotelService for a future date range.
+3. Check room availability in BookingService for a future date range.
 4. Create a booking in BookingService using an existing room and guest.
-5. Check the same room again in HotelService and confirm it is now unavailable.
+5. Check the same room again in BookingService and confirm it is now unavailable.
 6. Confirm or cancel the booking in BookingService.
-7. Check room availability again in HotelService.
+7. Check room availability again in BookingService.
 
 ## Seed Data
 
@@ -95,7 +95,6 @@ Owns:
 
 - hotels
 - rooms
-- public room availability endpoint
 
 Main endpoints:
 
@@ -159,18 +158,19 @@ Main endpoints:
 
 ## Architecture
 
-This repository keeps one Go module and three service entrypoints:
+This repository keeps one Go module with service-first folders:
 
-- [cmd/hotel-service/main.go](cmd/hotel-service/main.go)
-- [cmd/booking-service/main.go](cmd/booking-service/main.go)
-- [cmd/guest-service/main.go](cmd/guest-service/main.go)
+- [services/hotel/cmd/hotel-service/main.go](services/hotel/cmd/hotel-service/main.go)
+- [services/booking/cmd/booking-service/main.go](services/booking/cmd/booking-service/main.go)
+- [services/guest/cmd/guest-service/main.go](services/guest/cmd/guest-service/main.go)
 
-Supporting code is grouped under `internal/`:
+Each service follows the same lightweight ports/adapters flow:
 
-- `internal/hotel`
-- `internal/booking`
-- `internal/guest`
-- `internal/platform`
+- `internal/app`: domain types, use cases, ports, validation
+- `internal/adapters`: Postgres repositories and HTTP clients
+- `internal/transport/http`: HTTP handlers and error mapping
+
+Shared infrastructure lives under [shared/platform](shared/platform).
 
 Cross-service calls are synchronous HTTP:
 
@@ -206,13 +206,12 @@ go test ./...
 Integration tests:
 
 ```bash
-go test -tags=integration ./internal/booking ./internal/hotel
+go test -tags=integration ./services/booking/internal/adapters/postgres ./services/hotel/internal/adapters/postgres
 ```
 
 The integration tests use Testcontainers and require Docker.
 
 ## Notes
 
-- The root `Dockerfile` is shared by all three services and selected via the `SERVICE` build arg from `docker-compose.yml`.
+- Each service has its own Dockerfile under `services/<service>/Dockerfile`.
 - This project is optimized for local development and architecture exploration rather than production deployment.
-- The detailed domain description lives in [DOMAIN_OVERVIEW.md](DOMAIN_OVERVIEW.md).

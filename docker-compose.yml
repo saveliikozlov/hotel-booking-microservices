@@ -28,8 +28,7 @@ services:
   hotel-service:
     build:
       context: .
-      args:
-        SERVICE: hotel-service
+      dockerfile: services/hotel/Dockerfile
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -38,15 +37,23 @@ services:
       DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
     ports:
       - "5001:5001"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5001/readyz >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   booking-service:
     build:
       context: .
-      args:
-        SERVICE: booking-service
+      dockerfile: services/booking/Dockerfile
     depends_on:
       migrate:
         condition: service_completed_successfully
+      hotel-service:
+        condition: service_healthy
+      guest-service:
+        condition: service_healthy
     environment:
       PORT: "5002"
       DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
@@ -54,12 +61,16 @@ services:
       GUEST_SERVICE_URL: http://guest-service:5003
     ports:
       - "5002:5002"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5002/readyz >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   guest-service:
     build:
       context: .
-      args:
-        SERVICE: guest-service
+      dockerfile: services/guest/Dockerfile
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -68,6 +79,11 @@ services:
       DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
     ports:
       - "5003:5003"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5003/readyz >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
 volumes:
   postgres_data:

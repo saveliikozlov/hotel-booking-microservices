@@ -1,6 +1,6 @@
 basePath: /
 definitions:
-  booking.Availability:
+  app.Availability:
     properties:
       available:
         type: boolean
@@ -11,7 +11,7 @@ definitions:
       roomId:
         type: string
     type: object
-  booking.Booking:
+  app.Booking:
     properties:
       checkInDate:
         type: string
@@ -34,7 +34,7 @@ definitions:
       totalPriceCents:
         type: integer
     type: object
-  booking.CreateInput:
+  httptransport.CreateBookingRequest:
     properties:
       checkInDate:
         type: string
@@ -62,7 +62,7 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/booking.Booking'
+              $ref: '#/definitions/app.Booking'
             type: array
       summary: List bookings
       tags:
@@ -76,14 +76,14 @@ paths:
         name: booking
         required: true
         schema:
-          $ref: '#/definitions/booking.CreateInput'
+          $ref: '#/definitions/httptransport.CreateBookingRequest'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/booking.Booking'
+            $ref: '#/definitions/app.Booking'
       summary: Create pending booking
       tags:
       - bookings
@@ -114,7 +114,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/booking.Booking'
+            $ref: '#/definitions/app.Booking'
       summary: Get booking
       tags:
       - bookings
@@ -132,7 +132,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/booking.Booking'
+            $ref: '#/definitions/app.Booking'
       summary: Cancel booking
       tags:
       - bookings
@@ -150,7 +150,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/booking.Booking'
+            $ref: '#/definitions/app.Booking'
       summary: Complete booking
       tags:
       - bookings
@@ -168,7 +168,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/booking.Booking'
+            $ref: '#/definitions/app.Booking'
       summary: Confirm booking
       tags:
       - bookings
@@ -196,7 +196,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/booking.Availability'
+            $ref: '#/definitions/app.Availability'
       summary: Check booking-derived room availability
       tags:
       - bookings
