@@ -31,7 +31,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/hotel.Hotel"
+                                "$ref": "#/definitions/app.Hotel"
                             }
                         }
                     }
@@ -55,7 +55,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/hotel.HotelInput"
+                            "$ref": "#/definitions/httptransport.CreateHotelRequest"
                         }
                     }
                 ],
@@ -63,7 +63,7 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/hotel.Hotel"
+                            "$ref": "#/definitions/app.Hotel"
                         }
                     }
                 }
@@ -91,7 +91,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/hotel.Hotel"
+                            "$ref": "#/definitions/app.Hotel"
                         }
                     }
                 }
@@ -121,7 +121,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/hotel.HotelInput"
+                            "$ref": "#/definitions/httptransport.UpdateHotelRequest"
                         }
                     }
                 ],
@@ -129,7 +129,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/hotel.Hotel"
+                            "$ref": "#/definitions/app.Hotel"
                         }
                     }
                 }
@@ -178,7 +178,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/hotel.Room"
+                                "$ref": "#/definitions/app.Room"
                             }
                         }
                     }
@@ -202,7 +202,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/hotel.RoomInput"
+                            "$ref": "#/definitions/httptransport.CreateRoomRequest"
                         }
                     }
                 ],
@@ -210,7 +210,7 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/hotel.Room"
+                            "$ref": "#/definitions/app.Room"
                         }
                     }
                 }
@@ -238,7 +238,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/hotel.Room"
+                            "$ref": "#/definitions/app.Room"
                         }
                     }
                 }
@@ -268,7 +268,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/hotel.RoomInput"
+                            "$ref": "#/definitions/httptransport.UpdateRoomRequest"
                         }
                     }
                 ],
@@ -276,7 +276,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/hotel.Room"
+                            "$ref": "#/definitions/app.Room"
                         }
                     }
                 }
@@ -301,69 +301,10 @@ const docTemplate = `{
                     }
                 }
             }
-        },
-        "/api/rooms/{id}/availability": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "rooms"
-                ],
-                "summary": "Check room availability",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Room ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Check-in date YYYY-MM-DD",
-                        "name": "checkIn",
-                        "in": "query",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Check-out date YYYY-MM-DD",
-                        "name": "checkOut",
-                        "in": "query",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/hotel.Availability"
-                        }
-                    }
-                }
-            }
         }
     },
     "definitions": {
-        "hotel.Availability": {
-            "type": "object",
-            "properties": {
-                "available": {
-                    "type": "boolean"
-                },
-                "checkInDate": {
-                    "type": "string"
-                },
-                "checkOutDate": {
-                    "type": "string"
-                },
-                "roomId": {
-                    "type": "string"
-                }
-            }
-        },
-        "hotel.Hotel": {
+        "app.Hotel": {
             "type": "object",
             "properties": {
                 "address": {
@@ -384,7 +325,7 @@ const docTemplate = `{
                 "rooms": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/hotel.Room"
+                        "$ref": "#/definitions/app.Room"
                     }
                 },
                 "starRating": {
@@ -392,27 +333,7 @@ const docTemplate = `{
                 }
             }
         },
-        "hotel.HotelInput": {
-            "type": "object",
-            "properties": {
-                "address": {
-                    "type": "string"
-                },
-                "city": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "starRating": {
-                    "type": "integer"
-                }
-            }
-        },
-        "hotel.Room": {
+        "app.Room": {
             "type": "object",
             "properties": {
                 "hotelId": {
@@ -435,12 +356,69 @@ const docTemplate = `{
                 }
             }
         },
-        "hotel.RoomInput": {
+        "httptransport.CreateHotelRequest": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "city": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "starRating": {
+                    "type": "integer"
+                }
+            }
+        },
+        "httptransport.CreateRoomRequest": {
             "type": "object",
             "properties": {
                 "hotelId": {
                     "type": "string"
                 },
+                "maxGuests": {
+                    "type": "integer"
+                },
+                "pricePerNightCents": {
+                    "type": "integer"
+                },
+                "roomNumber": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "httptransport.UpdateHotelRequest": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "city": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "starRating": {
+                    "type": "integer"
+                }
+            }
+        },
+        "httptransport.UpdateRoomRequest": {
+            "type": "object",
+            "properties": {
                 "maxGuests": {
                     "type": "integer"
                 },

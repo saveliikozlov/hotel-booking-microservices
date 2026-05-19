@@ -23,7 +23,7 @@
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/booking.Booking"
+                                "$ref": "#/definitions/app.Booking"
                             }
                         }
                     }
@@ -47,7 +47,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/booking.CreateInput"
+                            "$ref": "#/definitions/httptransport.CreateBookingRequest"
                         }
                     }
                 ],
@@ -55,7 +55,7 @@
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/booking.Booking"
+                            "$ref": "#/definitions/app.Booking"
                         }
                     }
                 }
@@ -97,7 +97,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/booking.Availability"
+                            "$ref": "#/definitions/app.Availability"
                         }
                     }
                 }
@@ -125,7 +125,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/booking.Booking"
+                            "$ref": "#/definitions/app.Booking"
                         }
                     }
                 }
@@ -173,7 +173,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/booking.Booking"
+                            "$ref": "#/definitions/app.Booking"
                         }
                     }
                 }
@@ -201,7 +201,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/booking.Booking"
+                            "$ref": "#/definitions/app.Booking"
                         }
                     }
                 }
@@ -229,7 +229,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/booking.Booking"
+                            "$ref": "#/definitions/app.Booking"
                         }
                     }
                 }
@@ -237,7 +237,7 @@
         }
     },
     "definitions": {
-        "booking.Availability": {
+        "app.Availability": {
             "type": "object",
             "properties": {
                 "available": {
@@ -254,7 +254,7 @@
                 }
             }
         },
-        "booking.Booking": {
+        "app.Booking": {
             "type": "object",
             "properties": {
                 "checkInDate": {
@@ -289,7 +289,7 @@
                 }
             }
         },
-        "booking.CreateInput": {
+        "httptransport.CreateBookingRequest": {
             "type": "object",
             "properties": {
                 "checkInDate": {

@@ -2,7 +2,7 @@
 
 Small Go-based hotel booking system split into three HTTP services:
 
-- `hotel-service`: hotels, rooms, public room availability
+- `hotel-service`: hotels and rooms
 - `booking-service`: bookings, booking lifecycle, overlap rules
 - `guest-service`: guest profiles
 
@@ -42,13 +42,6 @@ To remove the database volume as well:
 docker compose down -v
 ```
 
-## Service URLs
-
-- HotelService: `http://localhost:5001`
-- BookingService: `http://localhost:5002`
-- GuestService: `http://localhost:5003`
-- PostgreSQL: `postgres://booking:booking@localhost:5432/booking`
-
 ## Swagger UI
 
 Swagger is enabled for all three services.
@@ -59,34 +52,6 @@ Swagger is enabled for all three services.
 
 `/swagger` redirects to `/swagger/index.html`, so both forms work.
 
-## Suggested Manual Flow
-
-Once the stack is up:
-
-1. Open HotelService Swagger and inspect hotels and rooms.
-2. Open GuestService Swagger and inspect existing guests.
-3. Check room availability in HotelService for a future date range.
-4. Create a booking in BookingService using an existing room and guest.
-5. Check the same room again in HotelService and confirm it is now unavailable.
-6. Confirm or cancel the booking in BookingService.
-7. Check room availability again in HotelService.
-
-## Seed Data
-
-The migration seeds the database with demo data:
-
-- Hotels:
-  - `Grand Kyiv Hotel`
-  - `Lviv Palace`
-- Rooms:
-  - `101` Single
-  - `102` Double
-  - `301` Suite
-  - `201` Double
-- Guests:
-  - `Oleksii Melnyk`
-  - `Mariia Koval`
-
 ## API Overview
 
 ### HotelService
@@ -95,7 +60,6 @@ Owns:
 
 - hotels
 - rooms
-- public room availability endpoint
 
 Main endpoints:
 
@@ -159,18 +123,19 @@ Main endpoints:
 
 ## Architecture
 
-This repository keeps one Go module and three service entrypoints:
+This repository keeps one Go module with service-first folders:
 
-- [cmd/hotel-service/main.go](cmd/hotel-service/main.go)
-- [cmd/booking-service/main.go](cmd/booking-service/main.go)
-- [cmd/guest-service/main.go](cmd/guest-service/main.go)
+- [services/hotel/cmd/hotel-service/main.go](services/hotel/cmd/hotel-service/main.go)
+- [services/booking/cmd/booking-service/main.go](services/booking/cmd/booking-service/main.go)
+- [services/guest/cmd/guest-service/main.go](services/guest/cmd/guest-service/main.go)
 
-Supporting code is grouped under `internal/`:
+Each service follows the same lightweight ports/adapters flow:
 
-- `internal/hotel`
-- `internal/booking`
-- `internal/guest`
-- `internal/platform`
+- `internal/app`: domain types, use cases, ports, validation
+- `internal/adapters`: Postgres repositories and HTTP clients
+- `internal/transport/http`: HTTP handlers and error mapping
+
+Shared infrastructure lives under [shared/platform](shared/platform).
 
 Cross-service calls are synchronous HTTP:
 
@@ -180,6 +145,15 @@ Cross-service calls are synchronous HTTP:
 Room availability is owned by BookingService (`GET /api/bookings/availability`).
 HotelService no longer proxies it, so there is no circular dependency between
 the two services.
+
+**Pragmatic shortcuts:** The shared PostgreSQL database and synchronous HTTP calls
+between services are deliberate simplifications for this learning context, not a
+recommended target architecture. In production you would typically use separate
+databases per service and asynchronous messaging. One concrete consequence of the
+shared DB is the `rooms` row lock acquired inside `CreatePending`: BookingService
+locks the room row for the duration of the overlap check + insert to prevent
+double-booking races, which is only possible because both services share the same
+database.
 
 ## Database
 
@@ -206,13 +180,7 @@ go test ./...
 Integration tests:
 
 ```bash
-go test -tags=integration ./internal/booking ./internal/hotel
+go test -tags=integration ./services/booking/internal/adapters/postgres ./services/hotel/internal/adapters/postgres
 ```
 
 The integration tests use Testcontainers and require Docker.
-
-## Notes
-
-- The root `Dockerfile` is shared by all three services and selected via the `SERVICE` build arg from `docker-compose.yml`.
-- This project is optimized for local development and architecture exploration rather than production deployment.
-- The detailed domain description lives in [DOMAIN_OVERVIEW.md](DOMAIN_OVERVIEW.md).
