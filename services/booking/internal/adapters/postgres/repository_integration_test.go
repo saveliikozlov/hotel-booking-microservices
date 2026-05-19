@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -136,6 +137,67 @@ func TestRepositoryExpiredPendingTransitionsPersistExpired(t *testing.T) {
 	}
 	if cancelledAfter.Status != app.StatusExpired {
 		t.Fatalf("status after cancel = %s, want Expired", cancelledAfter.Status)
+	}
+}
+
+func TestRepositoryCreatePendingReturnsNotFoundForMissingRoom(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	missingRoomID := uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")
+	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+
+	_, err := repo.CreatePending(ctx, missingRoomID, mustDate(t, "2099-11-01"), mustDate(t, "2099-11-03"), 1600000, []uuid.UUID{guestID}, now)
+	if !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("CreatePending missing room error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestRepositoryCreatePendingSerializesOverlappingCreatesForSameRoom(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	checkIn := mustDate(t, "2099-12-01")
+	checkOut := mustDate(t, "2099-12-03")
+	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+
+	const attempts = 2
+	start := make(chan struct{})
+	errs := make(chan error, attempts)
+	var wg sync.WaitGroup
+	wg.Add(attempts)
+
+	for range attempts {
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := repo.CreatePending(ctx, roomID, checkIn, checkOut, 1600000, []uuid.UUID{guestID}, now)
+			errs <- err
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	var created, conflicts int
+	for err := range errs {
+		switch {
+		case err == nil:
+			created++
+		case errors.Is(err, app.ErrConflict):
+			conflicts++
+		default:
+			t.Fatalf("CreatePending concurrent error = %v, want nil or ErrConflict", err)
+		}
+	}
+	if created != 1 || conflicts != 1 {
+		t.Fatalf("created=%d conflicts=%d, want created=1 conflicts=1", created, conflicts)
 	}
 }
 

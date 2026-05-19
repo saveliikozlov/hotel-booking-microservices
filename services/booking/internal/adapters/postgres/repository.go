@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"log/slog"
 	"time"
@@ -89,7 +88,11 @@ func (r *Repository) CreatePending(ctx context.Context, roomID uuid.UUID, checkI
 
 	// Serialize concurrent CreatePending calls for the same room so the
 	// overlap check + insert cannot race. Lock is released at txn end.
-	if _, err = tx.Exec(ctx, `select pg_advisory_xact_lock($1)`, roomLockKey(roomID)); err != nil {
+	var lockedRoomID uuid.UUID
+	if err = tx.QueryRow(ctx, `select id from rooms where id=$1 for update`, roomID).Scan(&lockedRoomID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return app.Booking{}, app.ErrNotFound
+		}
 		return app.Booking{}, err
 	}
 
@@ -261,10 +264,6 @@ func (r *Repository) ExpirePending(ctx context.Context, now time.Time) (int64, e
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
-}
-
-func roomLockKey(roomID uuid.UUID) int64 {
-	return int64(binary.BigEndian.Uint64(roomID[:8]))
 }
 
 func (r *Repository) getStored(ctx context.Context, id uuid.UUID) (app.StoredBooking, error) {
