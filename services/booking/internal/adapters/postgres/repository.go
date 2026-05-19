@@ -42,7 +42,7 @@ func (r *Repository) List(ctx context.Context, page pagination.Page) ([]app.Book
 	}
 	defer rows.Close()
 
-	order := []uuid.UUID{}
+	var order []uuid.UUID
 	stored := map[uuid.UUID]*app.StoredBooking{}
 
 	for rows.Next() {
@@ -52,8 +52,7 @@ func (r *Repository) List(ctx context.Context, page pagination.Page) ([]app.Book
 			return nil, err
 		}
 		if _, seen := stored[b.ID]; !seen {
-			cp := b
-			stored[b.ID] = &cp
+			stored[b.ID] = new(b)
 			order = append(order, b.ID)
 		}
 		if guestID != nil {

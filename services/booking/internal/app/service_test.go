@@ -155,7 +155,7 @@ type countingGuestClient struct {
 	calls   int
 }
 
-func (f *countingGuestClient) MissingGuests(_ context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
+func (f *countingGuestClient) MissingGuests(_ context.Context, _ []uuid.UUID) ([]uuid.UUID, error) {
 	f.calls++
 	return f.missing, nil
 }

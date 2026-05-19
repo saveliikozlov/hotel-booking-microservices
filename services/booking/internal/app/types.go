@@ -51,8 +51,7 @@ type RoomDetails struct {
 func (b StoredBooking) Public() Booking {
 	var expiresAt *time.Time
 	if b.Status == StatusPending {
-		t := b.ExpiresAt
-		expiresAt = &t
+		expiresAt = new(b.ExpiresAt)
 	}
 	return Booking{
 		ID:              b.ID,
