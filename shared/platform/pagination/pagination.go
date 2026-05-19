@@ -7,8 +7,13 @@ import (
 )
 
 const (
-	defaultLimit = 100
-	maxLimit     = 500
+	// DefaultLimit is the page size used when the caller omits the limit parameter.
+	DefaultLimit = 100
+	// MaxLimit is the largest page size callers may request.
+	MaxLimit = 500
+
+	defaultLimit = DefaultLimit
+	maxLimit     = MaxLimit
 )
 
 type Page struct {
@@ -16,8 +21,8 @@ type Page struct {
 	Offset int
 }
 
-// Parse reads limit and offset from query parameters.
-// Defaults: limit=100, offset=0. Max limit is 500.
+// Parse reads limit and offset from the "limit" and "offset" query parameters.
+// Defaults: limit=DefaultLimit (100), offset=0. Maximum limit is MaxLimit (500).
 func Parse(r *http.Request) (Page, error) {
 	p := Page{Limit: defaultLimit, Offset: 0}
 	if v := r.URL.Query().Get("limit"); v != "" {

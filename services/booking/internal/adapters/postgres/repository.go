@@ -15,8 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const expirePendingLockKey int64 = 0x426F6F6B45787069 // "BookExpi"
-
 type Repository struct {
 	db *pgxpool.Pool
 }
@@ -26,12 +24,19 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 }
 
 func (r *Repository) List(ctx context.Context, page pagination.Page) ([]app.Booking, error) {
+	// Paginate on distinct bookings first, then join guests, so LIMIT applies
+	// to booking rows — not to the cartesian product with booking_guests.
 	rows, err := r.db.Query(ctx, `
-		select b.id, b.room_id, b.check_in_date, b.check_out_date, b.status, b.total_price_cents, b.created_at, b.expires_at, bg.guest_id
-		from bookings b
-		left join booking_guests bg on bg.booking_id = b.id
-		order by b.created_at desc, b.id, bg.guest_id
-		limit $1 offset $2`, page.Limit, page.Offset)
+		with page as (
+			select id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at, expires_at
+			from bookings
+			order by created_at desc, id
+			limit $1 offset $2
+		)
+		select p.id, p.room_id, p.check_in_date, p.check_out_date, p.status, p.total_price_cents, p.created_at, p.expires_at, bg.guest_id
+		from page p
+		left join booking_guests bg on bg.booking_id = p.id
+		order by p.created_at desc, p.id, bg.guest_id`, page.Limit, page.Offset)
 	if err != nil {
 		return nil, err
 	}
@@ -93,6 +98,9 @@ func (r *Repository) HasActiveOverlap(ctx context.Context, roomID uuid.UUID, che
 }
 
 func (r *Repository) CreatePending(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, now time.Time) (app.Booking, error) {
+	// Truncate to µs so in-memory timestamps match what Postgres stores.
+	now = now.Truncate(time.Microsecond)
+
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return app.Booking{}, err
@@ -138,21 +146,35 @@ func (r *Repository) CreatePending(ctx context.Context, roomID uuid.UUID, checkI
 	if err != nil {
 		return app.Booking{}, err
 	}
-	for _, guestID := range guestIDs {
+	guestIDsCopy := make([]uuid.UUID, len(guestIDs))
+	for i, guestID := range guestIDs {
 		_, err = tx.Exec(ctx, `insert into booking_guests (id, booking_id, guest_id) values ($1,$2,$3)`, uuid.New(), id, guestID)
 		if err != nil {
 			return app.Booking{}, err
 		}
+		guestIDsCopy[i] = guestID
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return app.Booking{}, err
 	}
-	return r.Get(ctx, id)
+	stored := app.StoredBooking{
+		ID:              id,
+		RoomID:          roomID,
+		CheckInDate:     checkIn,
+		CheckOutDate:    checkOut,
+		Status:          app.StatusPending,
+		TotalPriceCents: totalPriceCents,
+		CreatedAt:       now,
+		ExpiresAt:       expiresAt,
+		GuestIDs:        guestIDsCopy,
+	}
+	return stored.Public(), nil
 }
 
 // Confirm atomically confirms a pending non-expired booking.
 // If the booking was pending but expired, it is transitioned to Expired and ErrExpiredPending is returned.
 func (r *Repository) Confirm(ctx context.Context, id uuid.UUID, now time.Time) (app.Booking, error) {
+	now = now.Truncate(time.Microsecond)
 	var confirmed, expiredCount int64
 	err := r.db.QueryRow(ctx, `
 		with updated as (
@@ -162,7 +184,7 @@ func (r *Repository) Confirm(ctx context.Context, id uuid.UUID, now time.Time) (
 			returning id
 		), expired as (
 			update bookings set status='Expired'
-			where id=$1 and status='Pending' and (expires_at is null or expires_at <= $2)
+			where id=$1 and status='Pending' and expires_at <= $2
 			  and not exists (select 1 from updated)
 			returning id
 		)
@@ -182,17 +204,26 @@ func (r *Repository) Confirm(ctx context.Context, id uuid.UUID, now time.Time) (
 		}
 		return app.Booking{}, app.ErrInvalidTransition
 	}
-	return r.Get(ctx, id)
+	b, err := r.getStored(ctx, id)
+	if err != nil {
+		return app.Booking{}, err
+	}
+	b.GuestIDs, err = r.guestIDs(ctx, id)
+	if err != nil {
+		return app.Booking{}, err
+	}
+	return b.Public(), nil
 }
 
 // Cancel atomically cancels a pending (non-expired) or confirmed booking.
 // If the booking was pending but expired, it is transitioned to Expired and ErrExpiredPending is returned.
 func (r *Repository) Cancel(ctx context.Context, id uuid.UUID, now time.Time) (app.Booking, error) {
+	now = now.Truncate(time.Microsecond)
 	var cancelled, expiredCount int64
 	err := r.db.QueryRow(ctx, `
 		with expired as (
 			update bookings set status='Expired'
-			where id=$1 and status='Pending' and (expires_at is null or expires_at <= $2)
+			where id=$1 and status='Pending' and expires_at <= $2
 			returning id
 		), cancelled as (
 			update bookings set status='Cancelled'
@@ -217,25 +248,39 @@ func (r *Repository) Cancel(ctx context.Context, id uuid.UUID, now time.Time) (a
 		}
 		return app.Booking{}, app.ErrInvalidTransition
 	}
-	return r.Get(ctx, id)
-}
-
-func (r *Repository) Complete(ctx context.Context, id uuid.UUID) (app.Booking, error) {
-	tag, err := r.db.Exec(ctx, `
-		update bookings
-		set status='Completed'
-		where id=$1
-		  and status='Confirmed'`, id)
+	b, err := r.getStored(ctx, id)
 	if err != nil {
 		return app.Booking{}, err
 	}
-	if tag.RowsAffected() == 0 {
+	b.GuestIDs, err = r.guestIDs(ctx, id)
+	if err != nil {
+		return app.Booking{}, err
+	}
+	return b.Public(), nil
+}
+
+func (r *Repository) Complete(ctx context.Context, id uuid.UUID) (app.Booking, error) {
+	var b app.StoredBooking
+	err := r.db.QueryRow(ctx, `
+		update bookings
+		set status='Completed'
+		where id=$1 and status='Confirmed'
+		returning id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at, expires_at`, id).
+		Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt, &b.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
 		if _, getErr := r.getStored(ctx, id); getErr != nil {
 			return app.Booking{}, getErr
 		}
 		return app.Booking{}, app.ErrInvalidTransition
 	}
-	return r.Get(ctx, id)
+	if err != nil {
+		return app.Booking{}, err
+	}
+	b.GuestIDs, err = r.guestIDs(ctx, id)
+	if err != nil {
+		return app.Booking{}, err
+	}
+	return b.Public(), nil
 }
 
 func (r *Repository) Delete(ctx context.Context, id uuid.UUID) error {
@@ -264,14 +309,14 @@ func (r *Repository) ExpirePending(ctx context.Context, now time.Time) (int64, e
 	defer conn.Release()
 
 	var acquired bool
-	if err := conn.QueryRow(ctx, `select pg_try_advisory_lock($1)`, expirePendingLockKey).Scan(&acquired); err != nil {
+	if err := conn.QueryRow(ctx, `select pg_try_advisory_lock($1)`, LockExpirePendingBookings).Scan(&acquired); err != nil {
 		return 0, err
 	}
 	if !acquired {
 		return 0, nil
 	}
 	defer func() {
-		if _, unlockErr := conn.Exec(ctx, `select pg_advisory_unlock($1)`, expirePendingLockKey); unlockErr != nil {
+		if _, unlockErr := conn.Exec(ctx, `select pg_advisory_unlock($1)`, LockExpirePendingBookings); unlockErr != nil {
 			slog.Warn("unlock expire pending advisory lock", "error", unlockErr)
 		}
 	}()

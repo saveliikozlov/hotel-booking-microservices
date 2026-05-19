@@ -14,6 +14,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
@@ -137,6 +138,192 @@ func TestRepositoryExpiredPendingTransitionsPersistExpired(t *testing.T) {
 	}
 	if cancelledAfter.Status != app.StatusExpired {
 		t.Fatalf("status after cancel = %s, want Expired", cancelledAfter.Status)
+	}
+}
+
+func TestRepositoryCreatePendingReturnsAllFields(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+	guest1 := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	guest2 := uuid.MustParse("44444444-4444-4444-4444-444444444444")
+	checkIn := mustDate(t, "2099-01-10")
+	checkOut := mustDate(t, "2099-01-13")
+	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+	totalCents := 4800000
+
+	b, err := repo.CreatePending(ctx, roomID, checkIn, checkOut, totalCents, []uuid.UUID{guest1, guest2}, now)
+	if err != nil {
+		t.Fatalf("CreatePending: %v", err)
+	}
+
+	if b.ID == uuid.Nil {
+		t.Error("ID is nil")
+	}
+	if b.RoomID != roomID {
+		t.Errorf("RoomID = %s, want %s", b.RoomID, roomID)
+	}
+	if b.CheckInDate != "2099-01-10" {
+		t.Errorf("CheckInDate = %s, want 2099-01-10", b.CheckInDate)
+	}
+	if b.CheckOutDate != "2099-01-13" {
+		t.Errorf("CheckOutDate = %s, want 2099-01-13", b.CheckOutDate)
+	}
+	if b.Status != app.StatusPending {
+		t.Errorf("Status = %s, want Pending", b.Status)
+	}
+	if b.TotalPriceCents != totalCents {
+		t.Errorf("TotalPriceCents = %d, want %d", b.TotalPriceCents, totalCents)
+	}
+	if !b.CreatedAt.Equal(now) {
+		t.Errorf("CreatedAt = %v, want %v", b.CreatedAt, now)
+	}
+	if b.ExpiresAt == nil {
+		t.Error("ExpiresAt is nil for pending booking")
+	} else if want := now.Add(app.PendingBookingTTL); !b.ExpiresAt.Equal(want) {
+		t.Errorf("ExpiresAt = %v, want %v", b.ExpiresAt, want)
+	}
+	if len(b.GuestIDs) != 2 {
+		t.Fatalf("len(GuestIDs) = %d, want 2", len(b.GuestIDs))
+	}
+}
+
+func TestRepositoryConfirmReturnsAllFields(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+
+	pending, err := repo.CreatePending(ctx, roomID, mustDate(t, "2099-02-01"), mustDate(t, "2099-02-04"), 2400000, []uuid.UUID{guestID}, now)
+	if err != nil {
+		t.Fatalf("CreatePending: %v", err)
+	}
+
+	confirmed, err := repo.Confirm(ctx, pending.ID, now)
+	if err != nil {
+		t.Fatalf("Confirm: %v", err)
+	}
+	if confirmed.ID != pending.ID {
+		t.Errorf("ID = %s, want %s", confirmed.ID, pending.ID)
+	}
+	if confirmed.Status != app.StatusConfirmed {
+		t.Errorf("Status = %s, want Confirmed", confirmed.Status)
+	}
+	if confirmed.ExpiresAt != nil {
+		t.Error("ExpiresAt should be nil for confirmed booking")
+	}
+	if len(confirmed.GuestIDs) != 1 || confirmed.GuestIDs[0] != guestID {
+		t.Errorf("GuestIDs = %v, want [%s]", confirmed.GuestIDs, guestID)
+	}
+}
+
+func TestRepositoryCancelReturnsAllFields(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+
+	pending, err := repo.CreatePending(ctx, roomID, mustDate(t, "2099-03-01"), mustDate(t, "2099-03-04"), 2400000, []uuid.UUID{guestID}, now)
+	if err != nil {
+		t.Fatalf("CreatePending: %v", err)
+	}
+
+	cancelled, err := repo.Cancel(ctx, pending.ID, now)
+	if err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	if cancelled.Status != app.StatusCancelled {
+		t.Errorf("Status = %s, want Cancelled", cancelled.Status)
+	}
+	if len(cancelled.GuestIDs) != 1 || cancelled.GuestIDs[0] != guestID {
+		t.Errorf("GuestIDs = %v, want [%s]", cancelled.GuestIDs, guestID)
+	}
+}
+
+func TestRepositoryCompleteReturnsAllFields(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+
+	pending, err := repo.CreatePending(ctx, roomID, mustDate(t, "2099-04-01"), mustDate(t, "2099-04-04"), 2400000, []uuid.UUID{guestID}, now)
+	if err != nil {
+		t.Fatalf("CreatePending: %v", err)
+	}
+	if _, err := repo.Confirm(ctx, pending.ID, now); err != nil {
+		t.Fatalf("Confirm: %v", err)
+	}
+
+	completed, err := repo.Complete(ctx, pending.ID)
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if completed.Status != app.StatusCompleted {
+		t.Errorf("Status = %s, want Completed", completed.Status)
+	}
+	if len(completed.GuestIDs) != 1 || completed.GuestIDs[0] != guestID {
+		t.Errorf("GuestIDs = %v, want [%s]", completed.GuestIDs, guestID)
+	}
+}
+
+func TestRepositoryListPaginatesOnDistinctBookings(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+	guest1 := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	guest2 := uuid.MustParse("44444444-4444-4444-4444-444444444444")
+	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+
+	// Create 2 bookings; the second has 2 guests.
+	_, err := repo.CreatePending(ctx, roomID, mustDate(t, "2099-05-01"), mustDate(t, "2099-05-03"), 1600000, []uuid.UUID{guest1}, now)
+	if err != nil {
+		t.Fatalf("CreatePending first: %v", err)
+	}
+	_, err = repo.CreatePending(ctx, roomID, mustDate(t, "2099-05-10"), mustDate(t, "2099-05-13"), 4800000, []uuid.UUID{guest1, guest2}, now.Add(time.Second))
+	if err != nil {
+		t.Fatalf("CreatePending second: %v", err)
+	}
+
+	// Request page of 1 — must return exactly 1 booking with its full guest list intact.
+	page := pagination.Page{Limit: 1, Offset: 0}
+	bookings, err := repo.List(ctx, page)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(bookings) != 1 {
+		t.Fatalf("len(bookings) = %d, want 1", len(bookings))
+	}
+	// Most recent booking (the 2-guest one) should be first.
+	if len(bookings[0].GuestIDs) != 2 {
+		t.Errorf("page-1 booking has %d guests, want 2 (full guest list must not be truncated)", len(bookings[0].GuestIDs))
+	}
+}
+
+func TestRepositoryExpiresAtNotNullConstraint(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+
+	id := uuid.New()
+	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+	_, err := pool.Exec(ctx,
+		`insert into bookings (id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at)
+		 values ($1, $2, '2099-06-01', '2099-06-03', 'Pending', 1000, now())`,
+		id, roomID)
+	if err == nil {
+		t.Fatal("expected NOT NULL constraint violation, got nil")
 	}
 }
 

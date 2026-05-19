@@ -28,22 +28,12 @@ import (
 // @version 1.0
 // @description Booking workflow service.
 // @BasePath /
-//
-//goland:noinspection DuplicatedCode
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
-	cfg := config.Load()
-	if err := cfg.RequireDatabaseURL(); err != nil {
+	cfg, err := config.LoadBooking()
+	if err != nil {
 		slog.Error("config error", "error", err)
-		os.Exit(1)
-	}
-	if cfg.HotelServiceURL == "" {
-		slog.Error("HOTEL_SERVICE_URL is required")
-		os.Exit(1)
-	}
-	if cfg.GuestServiceURL == "" {
-		slog.Error("GUEST_SERVICE_URL is required")
 		os.Exit(1)
 	}
 

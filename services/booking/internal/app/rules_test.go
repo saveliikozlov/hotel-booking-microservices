@@ -39,12 +39,12 @@ func TestActiveStatusesBlockAvailability(t *testing.T) {
 	tests := []struct {
 		name      string
 		status    Status
-		expiresAt *time.Time
+		expiresAt time.Time
 		want      bool
 	}{
 		{name: "confirmed", status: StatusConfirmed, want: true},
-		{name: "pending before expiry", status: StatusPending, expiresAt: new(now.Add(time.Minute)), want: true},
-		{name: "pending after expiry", status: StatusPending, expiresAt: new(now.Add(-time.Minute)), want: false},
+		{name: "pending before expiry", status: StatusPending, expiresAt: now.Add(time.Minute), want: true},
+		{name: "pending after expiry", status: StatusPending, expiresAt: now.Add(-time.Minute), want: false},
 		{name: "cancelled", status: StatusCancelled, want: false},
 		{name: "expired", status: StatusExpired, want: false},
 		{name: "completed", status: StatusCompleted, want: false},
@@ -62,13 +62,13 @@ func TestActiveStatusesBlockAvailability(t *testing.T) {
 func TestConfirmRequiresNonExpiredPending(t *testing.T) {
 	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 
-	if err := CanConfirm(StatusPending, new(now.Add(time.Minute)), now); err != nil {
+	if err := CanConfirm(StatusPending, now.Add(time.Minute), now); err != nil {
 		t.Fatalf("CanConfirm(non-expired pending) error = %v", err)
 	}
-	if err := CanConfirm(StatusPending, new(now.Add(-time.Minute)), now); err == nil {
+	if err := CanConfirm(StatusPending, now.Add(-time.Minute), now); err == nil {
 		t.Fatal("CanConfirm(expired pending) succeeded")
 	}
-	if err := CanConfirm(StatusConfirmed, nil, now); err == nil {
+	if err := CanConfirm(StatusConfirmed, now, now); err == nil {
 		t.Fatal("CanConfirm(confirmed) succeeded")
 	}
 }

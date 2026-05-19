@@ -32,22 +32,22 @@ func Overlaps(existingIn, existingOut, requestIn, requestOut time.Time) bool {
 	return existingIn.Before(requestOut) && existingOut.After(requestIn)
 }
 
-func BlocksAvailability(status Status, expiresAt *time.Time, now time.Time) bool {
+func BlocksAvailability(status Status, expiresAt time.Time, now time.Time) bool {
 	switch status {
 	case StatusConfirmed:
 		return true
 	case StatusPending:
-		return expiresAt != nil && expiresAt.After(now)
+		return expiresAt.After(now)
 	default:
 		return false
 	}
 }
 
-func CanConfirm(status Status, expiresAt *time.Time, now time.Time) error {
+func CanConfirm(status Status, expiresAt time.Time, now time.Time) error {
 	if status != StatusPending {
 		return ErrInvalidTransition
 	}
-	if expiresAt == nil || !expiresAt.After(now) {
+	if !expiresAt.After(now) {
 		return ErrExpiredPending
 	}
 	return nil

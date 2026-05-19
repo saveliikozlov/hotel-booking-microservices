@@ -220,7 +220,7 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, app.ErrNotFound):
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
 	case errors.Is(err, app.ErrGuestCapacityExceeded):
-		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", err.Error())
+		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "guest count exceeds room capacity")
 	case errors.Is(err, app.ErrGuestMissing):
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "guest not found")
 	case errors.Is(err, app.ErrHotelService):
@@ -229,8 +229,12 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusBadGateway, "downstream_error", "guest service unavailable")
 	case errors.Is(err, app.ErrConflict):
 		httpjson.WriteError(w, http.StatusConflict, "booking_conflict", "room is not available for the requested date range")
-	case errors.Is(err, app.ErrReferenced), errors.Is(err, app.ErrExpiredPending), errors.Is(err, app.ErrInvalidTransition):
-		httpjson.WriteError(w, http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, app.ErrReferenced):
+		httpjson.WriteError(w, http.StatusConflict, "conflict", "record is referenced by another resource")
+	case errors.Is(err, app.ErrExpiredPending):
+		httpjson.WriteError(w, http.StatusConflict, "conflict", "pending booking has expired")
+	case errors.Is(err, app.ErrInvalidTransition):
+		httpjson.WriteError(w, http.StatusConflict, "conflict", "invalid booking status transition")
 	default:
 		internalError(w, r, "request failed", err)
 	}

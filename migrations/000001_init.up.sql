@@ -36,7 +36,7 @@ create table bookings (
     status text not null check (status in ('Pending', 'Confirmed', 'Cancelled', 'Expired', 'Completed')),
     total_price_cents integer not null check (total_price_cents >= 0),
     created_at timestamptz not null default now(),
-    expires_at timestamptz,
+    expires_at timestamptz not null,
     check (check_out_date > check_in_date)
 );
 

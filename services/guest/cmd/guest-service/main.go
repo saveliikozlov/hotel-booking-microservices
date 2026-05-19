@@ -29,8 +29,8 @@ import (
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
-	cfg := config.Load()
-	if err := cfg.RequireDatabaseURL(); err != nil {
+	cfg, err := config.LoadGuest()
+	if err != nil {
 		slog.Error("config error", "error", err)
 		os.Exit(1)
 	}

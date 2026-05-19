@@ -69,7 +69,10 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 	if msg != "" {
 		return Booking{}, ValidationError{Message: msg}
 	}
-	room, err := s.hotelClient.GetRoom(ctx, args.RoomID)
+	// Bound downstream calls so retries can't outlive the server write timeout.
+	downstreamCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	room, err := s.hotelClient.GetRoom(downstreamCtx, args.RoomID)
 	if errors.Is(err, ErrNotFound) {
 		return Booking{}, ErrNotFound
 	}
@@ -79,7 +82,7 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 	if len(args.GuestIDs) > room.MaxGuests {
 		return Booking{}, ErrGuestCapacityExceeded
 	}
-	missing, err := s.guestClient.MissingGuests(ctx, args.GuestIDs)
+	missing, err := s.guestClient.MissingGuests(downstreamCtx, args.GuestIDs)
 	if err != nil {
 		return Booking{}, ErrGuestService
 	}
@@ -90,6 +93,9 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 	return s.repo.CreatePending(ctx, args.RoomID, checkIn, checkOut, total, args.GuestIDs, now)
 }
 
+// Availability checks whether a room has no active overlapping bookings for the
+// given date range. The result is advisory — it may be stale by the time a
+// booking is created. POST /api/bookings is the authoritative availability check.
 func (s *Service) Availability(ctx context.Context, args CheckAvailabilityArgs) (Availability, error) {
 	now := s.clock()
 	checkIn, checkOut, msg := ValidateDateRange(args.CheckInDate, args.CheckOutDate, now)
@@ -99,7 +105,9 @@ func (s *Service) Availability(ctx context.Context, args CheckAvailabilityArgs) 
 	if args.RoomID == uuid.Nil {
 		return Availability{}, ValidationError{Message: "roomId is required"}
 	}
-	if _, err := s.hotelClient.GetRoom(ctx, args.RoomID); errors.Is(err, ErrNotFound) {
+	downstreamCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := s.hotelClient.GetRoom(downstreamCtx, args.RoomID); errors.Is(err, ErrNotFound) {
 		return Availability{}, ErrNotFound
 	} else if err != nil {
 		return Availability{}, ErrHotelService

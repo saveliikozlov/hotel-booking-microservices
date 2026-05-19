@@ -44,7 +44,7 @@ func (c *HTTPHotelClient) GetRoom(ctx context.Context, id uuid.UUID) (app.RoomDe
 		return app.RoomDetails{}, err
 	}
 	defer func() {
-		if err := closeResponseBody(resp.Body); err != nil {
+		if err := resp.Body.Close(); err != nil {
 			slog.Warn("close hotel service response body", "error", err)
 		}
 	}()
@@ -78,7 +78,7 @@ func (c *HTTPGuestClient) MissingGuests(ctx context.Context, ids []uuid.UUID) ([
 		return nil, err
 	}
 	defer func() {
-		if err := closeResponseBody(resp.Body); err != nil {
+		if err := resp.Body.Close(); err != nil {
 			slog.Warn("close guest service response body", "error", err)
 		}
 	}()
@@ -95,7 +95,8 @@ func (c *HTTPGuestClient) MissingGuests(ctx context.Context, ids []uuid.UUID) ([
 // doWithRetry issues a request with up to 3 attempts. It retries on network
 // errors and HTTP 429, 503, and 5xx responses. Backoff is exponential with
 // ±25% jitter; Retry-After header (when present) overrides the computed wait,
-// clamped to maxBackoff.
+// clamped to maxBackoff. Retries are skipped when the context deadline would
+// expire before the next attempt could complete.
 func doWithRetry(ctx context.Context, client *http.Client, method, url string, body []byte) (*http.Response, error) {
 	const maxAttempts = 3
 	baseBackoff := 100 * time.Millisecond
@@ -145,6 +146,12 @@ func doWithRetry(ctx context.Context, client *http.Client, method, url string, b
 			baseBackoff *= 2
 		}
 
+		// Skip the retry if the context deadline won't allow enough time for
+		// the wait plus a full attempt (using the client's configured timeout).
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= wait+client.Timeout {
+			break
+		}
+
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -178,10 +185,6 @@ func parseRetryAfter(v string) time.Duration {
 		}
 	}
 	return 0
-}
-
-func closeResponseBody(body io.Closer) error {
-	return body.Close()
 }
 
 func drainAndCloseResponseBody(body io.ReadCloser) error {
