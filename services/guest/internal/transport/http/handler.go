@@ -7,17 +7,19 @@ import (
 	"net/http"
 	"strings"
 
-	"booking/services/guest/internal/app"
-	"booking/shared/platform/httpjson"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/httpjson"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
 type Service interface {
-	List(ctx context.Context) ([]app.Guest, error)
+	List(ctx context.Context, page pagination.Page) ([]app.Guest, error)
 	Get(ctx context.Context, id uuid.UUID) (app.Guest, error)
 	GetByEmail(ctx context.Context, email string) (app.Guest, error)
+	ExistingIDs(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error)
 	Create(ctx context.Context, args app.CreateGuestArgs) (app.Guest, error)
 	Update(ctx context.Context, id uuid.UUID, args app.UpdateGuestArgs) (app.Guest, error)
 	Delete(ctx context.Context, id uuid.UUID) error
@@ -35,10 +37,17 @@ func NewHandler(service Service) *Handler {
 // @Summary List guests
 // @Tags guests
 // @Produce json
+// @Param limit query int false "Page limit (default 100, max 500)"
+// @Param offset query int false "Page offset (default 0)"
 // @Success 200 {array} app.Guest
 // @Router /api/guests [get]
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
-	guests, err := h.service.List(r.Context())
+	page, err := pagination.Parse(r)
+	if err != nil {
+		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	guests, err := h.service.List(r.Context(), page)
 	if err != nil {
 		internalError(w, r, "list guests", err)
 		return
@@ -77,6 +86,47 @@ func (h *Handler) getByEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	g, err := h.service.GetByEmail(r.Context(), email)
 	writeResult(w, r, g, err)
+}
+
+// checkExists godoc
+// @Summary Check which guest IDs exist
+// @Tags guests
+// @Accept json
+// @Produce json
+// @Param body body ExistsRequest true "List of guest IDs to check"
+// @Success 200 {object} ExistsResponse
+// @Router /api/guests/exists [post]
+func (h *Handler) checkExists(w http.ResponseWriter, r *http.Request) {
+	var req ExistsRequest
+	if err := httpjson.Decode(r, &req); err != nil {
+		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "invalid JSON body")
+		return
+	}
+	for _, id := range req.IDs {
+		if id == uuid.Nil {
+			httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "ids must contain valid UUIDs")
+			return
+		}
+	}
+	existing, err := h.service.ExistingIDs(r.Context(), req.IDs)
+	if err != nil {
+		internalError(w, r, "check guest exists", err)
+		return
+	}
+	existingSet := make(map[uuid.UUID]bool, len(existing))
+	for _, id := range existing {
+		existingSet[id] = true
+	}
+	var missing []uuid.UUID
+	for _, id := range req.IDs {
+		if !existingSet[id] {
+			missing = append(missing, id)
+		}
+	}
+	if missing == nil {
+		missing = []uuid.UUID{}
+	}
+	httpjson.WriteJSON(w, http.StatusOK, ExistsResponse{Missing: missing})
 }
 
 // create godoc

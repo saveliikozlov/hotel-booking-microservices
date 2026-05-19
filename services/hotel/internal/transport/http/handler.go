@@ -5,21 +5,23 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
-	"booking/services/hotel/internal/app"
-	"booking/shared/platform/httpjson"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/httpjson"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
 type Service interface {
-	ListHotels(ctx context.Context) ([]app.Hotel, error)
-	GetHotel(ctx context.Context, id uuid.UUID) (app.Hotel, error)
+	ListHotels(ctx context.Context, page pagination.Page, includeRooms bool) ([]app.Hotel, error)
+	GetHotel(ctx context.Context, id uuid.UUID, includeRooms bool) (app.Hotel, error)
 	CreateHotel(ctx context.Context, args app.CreateHotelArgs) (app.Hotel, error)
 	UpdateHotel(ctx context.Context, id uuid.UUID, args app.UpdateHotelArgs) (app.Hotel, error)
 	DeleteHotel(ctx context.Context, id uuid.UUID) error
-	ListRooms(ctx context.Context, hotelID *uuid.UUID) ([]app.Room, error)
+	ListRooms(ctx context.Context, hotelID *uuid.UUID, page pagination.Page) ([]app.Room, error)
 	GetRoom(ctx context.Context, id uuid.UUID) (app.Room, error)
 	CreateRoom(ctx context.Context, args app.CreateRoomArgs) (app.Room, error)
 	UpdateRoom(ctx context.Context, id uuid.UUID, args app.UpdateRoomArgs) (app.Room, error)
@@ -34,14 +36,32 @@ func NewHandler(service Service) *Handler {
 	return &Handler{service: service}
 }
 
+// parseIncludeRooms returns true when ?include= contains "rooms".
+func parseIncludeRooms(r *http.Request) bool {
+	for _, v := range strings.Split(r.URL.Query().Get("include"), ",") {
+		if strings.TrimSpace(v) == "rooms" {
+			return true
+		}
+	}
+	return false
+}
+
 // listHotels godoc
 // @Summary List hotels
 // @Tags hotels
 // @Produce json
+// @Param include query string false "Comma-separated resources to include, e.g. rooms"
+// @Param limit query int false "Page limit (default 100, max 500)"
+// @Param offset query int false "Page offset (default 0)"
 // @Success 200 {array} app.Hotel
 // @Router /api/hotels [get]
 func (h *Handler) listHotels(w http.ResponseWriter, r *http.Request) {
-	hotels, err := h.service.ListHotels(r.Context())
+	page, err := pagination.Parse(r)
+	if err != nil {
+		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	hotels, err := h.service.ListHotels(r.Context(), page, parseIncludeRooms(r))
 	if err != nil {
 		internalError(w, r, "list hotels", err)
 		return
@@ -54,6 +74,7 @@ func (h *Handler) listHotels(w http.ResponseWriter, r *http.Request) {
 // @Tags hotels
 // @Produce json
 // @Param id path string true "Hotel ID"
+// @Param include query string false "Comma-separated resources to include, e.g. rooms"
 // @Success 200 {object} app.Hotel
 // @Router /api/hotels/{id} [get]
 func (h *Handler) getHotel(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +82,7 @@ func (h *Handler) getHotel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	hotel, err := h.service.GetHotel(r.Context(), id)
+	hotel, err := h.service.GetHotel(r.Context(), id, parseIncludeRooms(r))
 	writeResult(w, r, hotel, err)
 }
 
@@ -137,9 +158,16 @@ func (h *Handler) deleteHotel(w http.ResponseWriter, r *http.Request) {
 // @Tags rooms
 // @Produce json
 // @Param hotelId query string false "Hotel ID"
+// @Param limit query int false "Page limit (default 100, max 500)"
+// @Param offset query int false "Page offset (default 0)"
 // @Success 200 {array} app.Room
 // @Router /api/rooms [get]
 func (h *Handler) listRooms(w http.ResponseWriter, r *http.Request) {
+	page, err := pagination.Parse(r)
+	if err != nil {
+		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
 	var hotelID *uuid.UUID
 	if value := r.URL.Query().Get("hotelId"); value != "" {
 		id, err := uuid.Parse(value)
@@ -149,7 +177,7 @@ func (h *Handler) listRooms(w http.ResponseWriter, r *http.Request) {
 		}
 		hotelID = &id
 	}
-	rooms, err := h.service.ListRooms(r.Context(), hotelID)
+	rooms, err := h.service.ListRooms(r.Context(), hotelID, page)
 	if err != nil {
 		internalError(w, r, "list rooms", err)
 		return

@@ -6,9 +6,14 @@ import (
 	"time"
 )
 
-func StartPendingCleanup(ctx context.Context, repo *Repository, interval time.Duration) {
+// StartPendingCleanup starts a background goroutine that expires pending
+// bookings on the given interval. It returns a done channel that is closed
+// when the goroutine exits — callers may block on it after cancelling ctx.
+func StartPendingCleanup(ctx context.Context, repo *Repository, interval time.Duration) <-chan struct{} {
+	done := make(chan struct{})
 	ticker := time.NewTicker(interval)
 	go func() {
+		defer close(done)
 		defer ticker.Stop()
 		for {
 			select {
@@ -26,4 +31,5 @@ func StartPendingCleanup(ctx context.Context, repo *Repository, interval time.Du
 			}
 		}
 	}()
+	return done
 }

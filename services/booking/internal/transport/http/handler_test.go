@@ -9,13 +9,18 @@ import (
 	"testing"
 	"time"
 
-	"booking/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/clock"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
 )
 
+var fixedNow = time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+
 func TestCreateRejectsMissingGuestsBeforeCallingDependencies(t *testing.T) {
-	router := NewRouter(app.NewService(&fakeStore{}, nil, nil))
+	fixedClk := clock.Clock(func() time.Time { return fixedNow })
+	router := NewRouter(app.NewService(&fakeStore{}, nil, nil, fixedClk))
 
 	body := `{"roomId":"` + uuid.NewString() + `","guestIds":[],"checkInDate":"2099-06-01","checkOutDate":"2099-06-03"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
@@ -33,7 +38,7 @@ func TestCreateRejectsMissingGuestsBeforeCallingDependencies(t *testing.T) {
 
 type fakeStore struct{}
 
-func (f *fakeStore) List(context.Context) ([]app.Booking, error) { return nil, nil }
+func (f *fakeStore) List(context.Context, pagination.Page) ([]app.Booking, error) { return nil, nil }
 func (f *fakeStore) Get(context.Context, uuid.UUID) (app.Booking, error) {
 	return app.Booking{}, nil
 }

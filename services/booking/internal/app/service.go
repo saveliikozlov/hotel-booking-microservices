@@ -5,7 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"booking/shared/platform/daterange"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/clock"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
 )
@@ -21,9 +23,9 @@ var (
 )
 
 type Store interface {
-	List(ctx context.Context) ([]Booking, error)
+	List(ctx context.Context, page pagination.Page) ([]Booking, error)
 	Get(ctx context.Context, id uuid.UUID) (Booking, error)
-	HasActiveOverlap(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time, now time.Time) (bool, error)
+	HasActiveOverlap(ctx context.Context, roomID uuid.UUID, checkIn, checkOut, now time.Time) (bool, error)
 	CreatePending(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, now time.Time) (Booking, error)
 	Confirm(ctx context.Context, id uuid.UUID, now time.Time) (Booking, error)
 	Cancel(ctx context.Context, id uuid.UUID, now time.Time) (Booking, error)
@@ -36,28 +38,33 @@ type HotelClient interface {
 }
 
 type GuestClient interface {
-	GuestExists(ctx context.Context, id uuid.UUID) (bool, error)
+	MissingGuests(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error)
 }
 
 type Service struct {
 	repo        Store
 	hotelClient HotelClient
 	guestClient GuestClient
+	clock       clock.Clock
 }
 
-func NewService(repo Store, hotelClient HotelClient, guestClient GuestClient) *Service {
-	return &Service{repo: repo, hotelClient: hotelClient, guestClient: guestClient}
+func NewService(repo Store, hotelClient HotelClient, guestClient GuestClient, clk clock.Clock) *Service {
+	if clk == nil {
+		clk = clock.System()
+	}
+	return &Service{repo: repo, hotelClient: hotelClient, guestClient: guestClient, clock: clk}
 }
 
-func (s *Service) List(ctx context.Context) ([]Booking, error) {
-	return s.repo.List(ctx)
+func (s *Service) List(ctx context.Context, page pagination.Page) ([]Booking, error) {
+	return s.repo.List(ctx, page)
 }
 
 func (s *Service) Get(ctx context.Context, id uuid.UUID) (Booking, error) {
 	return s.repo.Get(ctx, id)
 }
 
-func (s *Service) Create(ctx context.Context, args CreateBookingArgs, now time.Time) (Booking, error) {
+func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, error) {
+	now := s.clock()
 	checkIn, checkOut, msg := ValidateCreateInput(args, now)
 	if msg != "" {
 		return Booking{}, ValidationError{Message: msg}
@@ -72,27 +79,19 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs, now time.T
 	if len(args.GuestIDs) > room.MaxGuests {
 		return Booking{}, ErrGuestCapacityExceeded
 	}
-	for _, guestID := range args.GuestIDs {
-		exists, err := s.guestClient.GuestExists(ctx, guestID)
-		if err != nil {
-			return Booking{}, ErrGuestService
-		}
-		if !exists {
-			return Booking{}, ErrGuestMissing
-		}
-	}
-	overlap, err := s.repo.HasActiveOverlap(ctx, args.RoomID, checkIn, checkOut, now)
+	missing, err := s.guestClient.MissingGuests(ctx, args.GuestIDs)
 	if err != nil {
-		return Booking{}, err
+		return Booking{}, ErrGuestService
 	}
-	if overlap {
-		return Booking{}, ErrConflict
+	if len(missing) > 0 {
+		return Booking{}, ErrGuestMissing
 	}
 	total := TotalPriceCents(room.PricePerNightCents, daterange.Nights(checkIn, checkOut))
 	return s.repo.CreatePending(ctx, args.RoomID, checkIn, checkOut, total, args.GuestIDs, now)
 }
 
-func (s *Service) Availability(ctx context.Context, args CheckAvailabilityArgs, now time.Time) (Availability, error) {
+func (s *Service) Availability(ctx context.Context, args CheckAvailabilityArgs) (Availability, error) {
+	now := s.clock()
 	checkIn, checkOut, msg := ValidateDateRange(args.CheckInDate, args.CheckOutDate, now)
 	if msg != "" {
 		return Availability{}, ValidationError{Message: msg}
@@ -117,12 +116,12 @@ func (s *Service) Availability(ctx context.Context, args CheckAvailabilityArgs, 
 	}, nil
 }
 
-func (s *Service) Confirm(ctx context.Context, id uuid.UUID, now time.Time) (Booking, error) {
-	return s.repo.Confirm(ctx, id, now)
+func (s *Service) Confirm(ctx context.Context, id uuid.UUID) (Booking, error) {
+	return s.repo.Confirm(ctx, id, s.clock())
 }
 
-func (s *Service) Cancel(ctx context.Context, id uuid.UUID, now time.Time) (Booking, error) {
-	return s.repo.Cancel(ctx, id, now)
+func (s *Service) Cancel(ctx context.Context, id uuid.UUID) (Booking, error) {
+	return s.repo.Cancel(ctx, id, s.clock())
 }
 
 func (s *Service) Complete(ctx context.Context, id uuid.UUID) (Booking, error) {

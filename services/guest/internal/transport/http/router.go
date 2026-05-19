@@ -11,6 +11,7 @@ func RegisterRoutes(r chi.Router, handler *Handler) {
 		r.Get("/api/guests", handler.list)
 		r.Post("/api/guests", handler.create)
 		r.Get("/api/guests/by-email", handler.getByEmail)
+		r.Post("/api/guests/exists", handler.checkExists)
 		r.Get("/api/guests/{id}", handler.get)
 		r.Put("/api/guests/{id}", handler.update)
 		r.Delete("/api/guests/{id}", handler.delete)

@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"booking/services/guest/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -20,8 +21,8 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
 }
 
-func (r *Repository) List(ctx context.Context) ([]app.Guest, error) {
-	rows, err := r.db.Query(ctx, `select id, first_name, last_name, email, phone, created_at from guests order by created_at, last_name`)
+func (r *Repository) List(ctx context.Context, page pagination.Page) ([]app.Guest, error) {
+	rows, err := r.db.Query(ctx, `select id, first_name, last_name, email, phone, created_at from guests order by created_at, last_name limit $1 offset $2`, page.Limit, page.Offset)
 	if err != nil {
 		return nil, err
 	}
@@ -55,6 +56,27 @@ func (r *Repository) GetByEmail(ctx context.Context, email string) (app.Guest, e
 		return app.Guest{}, app.ErrNotFound
 	}
 	return g, err
+}
+
+// ExistingIDs returns the subset of ids that exist in the guests table.
+func (r *Repository) ExistingIDs(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.Query(ctx, `select id from guests where id = any($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var found []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		found = append(found, id)
+	}
+	return found, rows.Err()
 }
 
 func (r *Repository) Create(ctx context.Context, guest app.Guest) (app.Guest, error) {

@@ -19,7 +19,9 @@ type ErrorBody struct {
 func WriteJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		slog.Warn("encode response body", "error", err)
+	}
 }
 
 func WriteError(w http.ResponseWriter, status int, code string, message string) {
@@ -33,6 +35,8 @@ func Decode(r *http.Request, dst any) error {
 		}
 	}()
 	dec := json.NewDecoder(r.Body)
+	// DisallowUnknownFields is intentional for these internal APIs: clients
+	// must not send undocumented fields (helps catch schema drift early).
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return err

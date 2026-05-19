@@ -5,22 +5,22 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"time"
 
-	"booking/services/booking/internal/app"
-	"booking/shared/platform/httpjson"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/httpjson"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
 type Service interface {
-	List(ctx context.Context) ([]app.Booking, error)
+	List(ctx context.Context, page pagination.Page) ([]app.Booking, error)
 	Get(ctx context.Context, id uuid.UUID) (app.Booking, error)
-	Create(ctx context.Context, args app.CreateBookingArgs, now time.Time) (app.Booking, error)
-	Availability(ctx context.Context, args app.CheckAvailabilityArgs, now time.Time) (app.Availability, error)
-	Confirm(ctx context.Context, id uuid.UUID, now time.Time) (app.Booking, error)
-	Cancel(ctx context.Context, id uuid.UUID, now time.Time) (app.Booking, error)
+	Create(ctx context.Context, args app.CreateBookingArgs) (app.Booking, error)
+	Availability(ctx context.Context, args app.CheckAvailabilityArgs) (app.Availability, error)
+	Confirm(ctx context.Context, id uuid.UUID) (app.Booking, error)
+	Cancel(ctx context.Context, id uuid.UUID) (app.Booking, error)
 	Complete(ctx context.Context, id uuid.UUID) (app.Booking, error)
 	Delete(ctx context.Context, id uuid.UUID) error
 }
@@ -37,10 +37,17 @@ func NewHandler(service Service) *Handler {
 // @Summary List bookings
 // @Tags bookings
 // @Produce json
+// @Param limit query int false "Page limit (default 100, max 500)"
+// @Param offset query int false "Page offset (default 0)"
 // @Success 200 {array} app.Booking
 // @Router /api/bookings [get]
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
-	bookings, err := h.service.List(r.Context())
+	page, err := pagination.Parse(r)
+	if err != nil {
+		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	bookings, err := h.service.List(r.Context(), page)
 	if err != nil {
 		internalError(w, r, "list bookings", err)
 		return
@@ -83,7 +90,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		RoomID:       request.RoomID,
 		CheckInDate:  request.CheckInDate,
 		CheckOutDate: request.CheckOutDate,
-	}, time.Now().UTC())
+	})
 	writeCreated(w, r, created, err)
 }
 
@@ -97,7 +104,6 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} app.Availability
 // @Router /api/bookings/availability [get]
 func (h *Handler) availability(w http.ResponseWriter, r *http.Request) {
-	now := time.Now().UTC()
 	roomID, err := uuid.Parse(r.URL.Query().Get("roomId"))
 	if err != nil {
 		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "roomId must be a UUID")
@@ -107,7 +113,7 @@ func (h *Handler) availability(w http.ResponseWriter, r *http.Request) {
 		RoomID:       roomID,
 		CheckInDate:  r.URL.Query().Get("checkIn"),
 		CheckOutDate: r.URL.Query().Get("checkOut"),
-	}, now)
+	})
 	writeResult(w, r, result, err)
 }
 
@@ -123,7 +129,7 @@ func (h *Handler) confirm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := h.service.Confirm(r.Context(), id, time.Now().UTC())
+	result, err := h.service.Confirm(r.Context(), id)
 	writeResult(w, r, result, err)
 }
 
@@ -139,7 +145,7 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := h.service.Cancel(r.Context(), id, time.Now().UTC())
+	result, err := h.service.Cancel(r.Context(), id)
 	writeResult(w, r, result, err)
 }
 

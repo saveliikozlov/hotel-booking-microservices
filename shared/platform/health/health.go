@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"booking/shared/platform/httpjson"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/httpjson"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )

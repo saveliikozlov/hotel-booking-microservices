@@ -8,7 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"booking/services/hotel/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
 )
@@ -68,11 +69,11 @@ type fakeHotelService struct {
 	listHotelsCalls int
 }
 
-func (f *fakeHotelService) ListHotels(context.Context) ([]app.Hotel, error) {
+func (f *fakeHotelService) ListHotels(_ context.Context, _ pagination.Page, _ bool) ([]app.Hotel, error) {
 	f.listHotelsCalls++
 	return f.hotels, nil
 }
-func (f *fakeHotelService) GetHotel(context.Context, uuid.UUID) (app.Hotel, error) {
+func (f *fakeHotelService) GetHotel(context.Context, uuid.UUID, bool) (app.Hotel, error) {
 	return app.Hotel{}, nil
 }
 func (f *fakeHotelService) CreateHotel(context.Context, app.CreateHotelArgs) (app.Hotel, error) {
@@ -82,7 +83,7 @@ func (f *fakeHotelService) UpdateHotel(context.Context, uuid.UUID, app.UpdateHot
 	return app.Hotel{}, nil
 }
 func (f *fakeHotelService) DeleteHotel(context.Context, uuid.UUID) error { return nil }
-func (f *fakeHotelService) ListRooms(context.Context, *uuid.UUID) ([]app.Room, error) {
+func (f *fakeHotelService) ListRooms(_ context.Context, _ *uuid.UUID, _ pagination.Page) ([]app.Room, error) {
 	return nil, nil
 }
 func (f *fakeHotelService) GetRoom(context.Context, uuid.UUID) (app.Room, error) {

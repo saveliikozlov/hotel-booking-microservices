@@ -3,16 +3,18 @@ package app
 import (
 	"context"
 
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
+
 	"github.com/google/uuid"
 )
 
 type Store interface {
-	ListHotels(ctx context.Context) ([]Hotel, error)
-	GetHotel(ctx context.Context, id uuid.UUID) (Hotel, error)
+	ListHotels(ctx context.Context, page pagination.Page, includeRooms bool) ([]Hotel, error)
+	GetHotel(ctx context.Context, id uuid.UUID, includeRooms bool) (Hotel, error)
 	CreateHotel(ctx context.Context, hotel Hotel) (Hotel, error)
 	UpdateHotel(ctx context.Context, hotel Hotel) (Hotel, error)
 	DeleteHotel(ctx context.Context, id uuid.UUID) error
-	ListRooms(ctx context.Context, hotelID *uuid.UUID) ([]Room, error)
+	ListRooms(ctx context.Context, hotelID *uuid.UUID, page pagination.Page) ([]Room, error)
 	GetRoom(ctx context.Context, id uuid.UUID) (Room, error)
 	CreateRoom(ctx context.Context, room Room) (Room, error)
 	UpdateRoom(ctx context.Context, room Room) (Room, error)
@@ -27,12 +29,12 @@ func NewService(store Store) *Service {
 	return &Service{store: store}
 }
 
-func (s *Service) ListHotels(ctx context.Context) ([]Hotel, error) {
-	return s.store.ListHotels(ctx)
+func (s *Service) ListHotels(ctx context.Context, page pagination.Page, includeRooms bool) ([]Hotel, error) {
+	return s.store.ListHotels(ctx, page, includeRooms)
 }
 
-func (s *Service) GetHotel(ctx context.Context, id uuid.UUID) (Hotel, error) {
-	return s.store.GetHotel(ctx, id)
+func (s *Service) GetHotel(ctx context.Context, id uuid.UUID, includeRooms bool) (Hotel, error) {
+	return s.store.GetHotel(ctx, id, includeRooms)
 }
 
 func (s *Service) CreateHotel(ctx context.Context, args CreateHotelArgs) (Hotel, error) {
@@ -55,8 +57,8 @@ func (s *Service) DeleteHotel(ctx context.Context, id uuid.UUID) error {
 	return s.store.DeleteHotel(ctx, id)
 }
 
-func (s *Service) ListRooms(ctx context.Context, hotelID *uuid.UUID) ([]Room, error) {
-	return s.store.ListRooms(ctx, hotelID)
+func (s *Service) ListRooms(ctx context.Context, hotelID *uuid.UUID, page pagination.Page) ([]Room, error) {
+	return s.store.ListRooms(ctx, hotelID, page)
 }
 
 func (s *Service) GetRoom(ctx context.Context, id uuid.UUID) (Room, error) {

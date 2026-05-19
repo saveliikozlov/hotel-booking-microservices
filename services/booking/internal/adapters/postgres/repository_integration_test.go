@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"booking/services/booking/internal/adapters/postgres"
-	"booking/services/booking/internal/app"
-	"booking/shared/platform/daterange"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/postgres"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"

@@ -6,7 +6,8 @@ import (
 	"log/slog"
 	"time"
 
-	"booking/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -24,29 +25,45 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
 }
 
-func (r *Repository) List(ctx context.Context) ([]app.Booking, error) {
-	rows, err := r.db.Query(ctx,
-		`select id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at, expires_at 
-			from bookings 
-			order by created_at desc`)
+func (r *Repository) List(ctx context.Context, page pagination.Page) ([]app.Booking, error) {
+	rows, err := r.db.Query(ctx, `
+		select b.id, b.room_id, b.check_in_date, b.check_out_date, b.status, b.total_price_cents, b.created_at, b.expires_at, bg.guest_id
+		from bookings b
+		left join booking_guests bg on bg.booking_id = b.id
+		order by b.created_at desc, b.id, bg.guest_id
+		limit $1 offset $2`, page.Limit, page.Offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var bookings []app.Booking
+
+	order := []uuid.UUID{}
+	stored := map[uuid.UUID]*app.StoredBooking{}
+
 	for rows.Next() {
 		var b app.StoredBooking
-		if err := scanBooking(rows, &b); err != nil {
+		var guestID *uuid.UUID
+		if err := rows.Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt, &b.ExpiresAt, &guestID); err != nil {
 			return nil, err
 		}
-		guestIDs, err := r.guestIDs(ctx, b.ID)
-		if err != nil {
-			return nil, err
+		if _, seen := stored[b.ID]; !seen {
+			cp := b
+			stored[b.ID] = &cp
+			order = append(order, b.ID)
 		}
-		b.GuestIDs = guestIDs
-		bookings = append(bookings, b.Public())
+		if guestID != nil {
+			stored[b.ID].GuestIDs = append(stored[b.ID].GuestIDs, *guestID)
+		}
 	}
-	return bookings, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	bookings := make([]app.Booking, 0, len(order))
+	for _, id := range order {
+		bookings = append(bookings, stored[id].Public())
+	}
+	return bookings, nil
 }
 
 func (r *Repository) Get(ctx context.Context, id uuid.UUID) (app.Booking, error) {
@@ -62,7 +79,7 @@ func (r *Repository) Get(ctx context.Context, id uuid.UUID) (app.Booking, error)
 	return b.Public(), nil
 }
 
-func (r *Repository) HasActiveOverlap(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time, now time.Time) (bool, error) {
+func (r *Repository) HasActiveOverlap(ctx context.Context, roomID uuid.UUID, checkIn, checkOut, now time.Time) (bool, error) {
 	var exists bool
 	err := r.db.QueryRow(ctx, `
 		select exists (
@@ -133,70 +150,70 @@ func (r *Repository) CreatePending(ctx context.Context, roomID uuid.UUID, checkI
 	return r.Get(ctx, id)
 }
 
+// Confirm atomically confirms a pending non-expired booking.
+// If the booking was pending but expired, it is transitioned to Expired and ErrExpiredPending is returned.
 func (r *Repository) Confirm(ctx context.Context, id uuid.UUID, now time.Time) (app.Booking, error) {
-	expired, err := r.db.Exec(ctx, `
-		update bookings
-		set status='Expired'
-		where id=$1
-		  and status='Pending'
-		  and (expires_at is null or expires_at <= $2)`, id, now)
+	var confirmed, expiredCount int64
+	err := r.db.QueryRow(ctx, `
+		with updated as (
+			update bookings
+			set status = 'Confirmed'
+			where id=$1 and status='Pending' and expires_at > $2
+			returning id
+		), expired as (
+			update bookings set status='Expired'
+			where id=$1 and status='Pending' and (expires_at is null or expires_at <= $2)
+			  and not exists (select 1 from updated)
+			returning id
+		)
+		select
+			(select count(*) from updated),
+			(select count(*) from expired)
+	`, id, now).Scan(&confirmed, &expiredCount)
 	if err != nil {
 		return app.Booking{}, err
 	}
-	if expired.RowsAffected() > 0 {
+	if expiredCount > 0 {
 		return app.Booking{}, app.ErrExpiredPending
 	}
-	tag, err := r.db.Exec(ctx, `
-		update bookings
-		set status='Confirmed'
-		where id=$1
-		  and status='Pending'
-		  and expires_at is not null
-		  and expires_at > $2`, id, now)
-	if err != nil {
-		return app.Booking{}, err
-	}
-	if tag.RowsAffected() == 0 {
-		b, getErr := r.getStored(ctx, id)
-		if getErr != nil {
+	if confirmed == 0 {
+		if _, getErr := r.getStored(ctx, id); getErr != nil {
 			return app.Booking{}, getErr
-		}
-		if b.Status == app.StatusPending {
-			return app.Booking{}, app.ErrExpiredPending
 		}
 		return app.Booking{}, app.ErrInvalidTransition
 	}
 	return r.Get(ctx, id)
 }
 
+// Cancel atomically cancels a pending (non-expired) or confirmed booking.
+// If the booking was pending but expired, it is transitioned to Expired and ErrExpiredPending is returned.
 func (r *Repository) Cancel(ctx context.Context, id uuid.UUID, now time.Time) (app.Booking, error) {
-	expired, err := r.db.Exec(ctx, `
-		update bookings
-		set status='Expired'
-		where id=$1
-		  and status='Pending'
-		  and (expires_at is null or expires_at <= $2)`, id, now)
+	var cancelled, expiredCount int64
+	err := r.db.QueryRow(ctx, `
+		with expired as (
+			update bookings set status='Expired'
+			where id=$1 and status='Pending' and (expires_at is null or expires_at <= $2)
+			returning id
+		), cancelled as (
+			update bookings set status='Cancelled'
+			where id=$1
+			  and (status='Confirmed' or (status='Pending' and expires_at > $2))
+			  and not exists (select 1 from expired)
+			returning id
+		)
+		select
+			(select count(*) from cancelled),
+			(select count(*) from expired)
+	`, id, now).Scan(&cancelled, &expiredCount)
 	if err != nil {
 		return app.Booking{}, err
 	}
-	if expired.RowsAffected() > 0 {
+	if expiredCount > 0 {
 		return app.Booking{}, app.ErrExpiredPending
 	}
-	tag, err := r.db.Exec(ctx, `
-		update bookings
-		set status='Cancelled'
-		where id=$1
-		  and (status='Confirmed' or (status='Pending' and expires_at > $2))`, id, now)
-	if err != nil {
-		return app.Booking{}, err
-	}
-	if tag.RowsAffected() == 0 {
-		b, getErr := r.getStored(ctx, id)
-		if getErr != nil {
+	if cancelled == 0 {
+		if _, getErr := r.getStored(ctx, id); getErr != nil {
 			return app.Booking{}, getErr
-		}
-		if b.Status == app.StatusPending {
-			return app.Booking{}, app.ErrExpiredPending
 		}
 		return app.Booking{}, app.ErrInvalidTransition
 	}

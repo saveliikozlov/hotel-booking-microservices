@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"booking/services/hotel/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -20,8 +21,8 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
 }
 
-func (r *Repository) ListHotels(ctx context.Context) ([]app.Hotel, error) {
-	rows, err := r.db.Query(ctx, `select id, name, address, city, star_rating, description from hotels order by name`)
+func (r *Repository) ListHotels(ctx context.Context, page pagination.Page, includeRooms bool) ([]app.Hotel, error) {
+	rows, err := r.db.Query(ctx, `select id, name, address, city, star_rating, description from hotels order by name limit $1 offset $2`, page.Limit, page.Offset)
 	if err != nil {
 		return nil, err
 	}
@@ -37,6 +38,9 @@ func (r *Repository) ListHotels(ctx context.Context) ([]app.Hotel, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if !includeRooms {
+		return hotels, nil
+	}
 	for i := range hotels {
 		rooms, err := r.ListRoomsByHotel(ctx, hotels[i].ID)
 		if err != nil {
@@ -47,7 +51,7 @@ func (r *Repository) ListHotels(ctx context.Context) ([]app.Hotel, error) {
 	return hotels, nil
 }
 
-func (r *Repository) GetHotel(ctx context.Context, id uuid.UUID) (app.Hotel, error) {
+func (r *Repository) GetHotel(ctx context.Context, id uuid.UUID, includeRooms bool) (app.Hotel, error) {
 	var h app.Hotel
 	err := r.db.QueryRow(ctx, `select id, name, address, city, star_rating, description from hotels where id=$1`, id).
 		Scan(&h.ID, &h.Name, &h.Address, &h.City, &h.StarRating, &h.Description)
@@ -56,6 +60,9 @@ func (r *Repository) GetHotel(ctx context.Context, id uuid.UUID) (app.Hotel, err
 	}
 	if err != nil {
 		return app.Hotel{}, err
+	}
+	if !includeRooms {
+		return h, nil
 	}
 	rooms, err := r.ListRoomsByHotel(ctx, id)
 	if err != nil {
@@ -71,7 +78,7 @@ func (r *Repository) CreateHotel(ctx context.Context, hotel app.Hotel) (app.Hote
 	if err != nil {
 		return app.Hotel{}, err
 	}
-	return r.GetHotel(ctx, hotel.ID)
+	return r.GetHotel(ctx, hotel.ID, true)
 }
 
 func (r *Repository) UpdateHotel(ctx context.Context, hotel app.Hotel) (app.Hotel, error) {
@@ -83,7 +90,7 @@ func (r *Repository) UpdateHotel(ctx context.Context, hotel app.Hotel) (app.Hote
 	if tag.RowsAffected() == 0 {
 		return app.Hotel{}, app.ErrNotFound
 	}
-	return r.GetHotel(ctx, hotel.ID)
+	return r.GetHotel(ctx, hotel.ID, true)
 }
 
 func (r *Repository) DeleteHotel(ctx context.Context, id uuid.UUID) error {
@@ -100,11 +107,16 @@ func (r *Repository) DeleteHotel(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (r *Repository) ListRooms(ctx context.Context, hotelID *uuid.UUID) ([]app.Room, error) {
+func (r *Repository) ListRooms(ctx context.Context, hotelID *uuid.UUID, page pagination.Page) ([]app.Room, error) {
 	if hotelID != nil {
-		return r.ListRoomsByHotel(ctx, *hotelID)
+		rows, err := r.db.Query(ctx, `select id, hotel_id, room_number, type, price_per_night_cents, max_guests from rooms where hotel_id=$1 order by room_number limit $2 offset $3`, *hotelID, page.Limit, page.Offset)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		return scanRooms(rows)
 	}
-	rows, err := r.db.Query(ctx, `select id, hotel_id, room_number, type, price_per_night_cents, max_guests from rooms order by room_number`)
+	rows, err := r.db.Query(ctx, `select id, hotel_id, room_number, type, price_per_night_cents, max_guests from rooms order by room_number limit $1 offset $2`, page.Limit, page.Offset)
 	if err != nil {
 		return nil, err
 	}

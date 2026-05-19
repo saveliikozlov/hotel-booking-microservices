@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"booking/shared/platform/daterange"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
 )
 
 func TestNightsAndTotalPrice(t *testing.T) {

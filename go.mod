@@ -1,4 +1,4 @@
-module booking
+module github.com/SE610-Distributed-Systems-2-26/hotel-booking-system
 
 go 1.26
 

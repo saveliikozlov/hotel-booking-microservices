@@ -3,20 +3,21 @@ package main
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
-	_ "booking/docs/guest"
-	"booking/services/guest/internal/adapters/postgres"
-	"booking/services/guest/internal/app"
-	transport "booking/services/guest/internal/transport/http"
-	"booking/shared/platform/config"
-	"booking/shared/platform/db"
-	"booking/shared/platform/health"
-	"booking/shared/platform/swagger"
+	_ "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/docs/guest"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/adapters/postgres"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/app"
+	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/transport/http"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/config"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/db"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/swagger"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -26,9 +27,12 @@ import (
 // @description Guest profile service.
 // @BasePath /
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+
 	cfg := config.Load()
 	if err := cfg.RequireDatabaseURL(); err != nil {
-		log.Fatal(err)
+		slog.Error("config error", "error", err)
+		os.Exit(1)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -38,7 +42,8 @@ func main() {
 	defer cancel()
 	pool, err := db.Connect(connectCtx, cfg.DatabaseURL)
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("database connect", "error", err)
+		os.Exit(1)
 	}
 	defer pool.Close()
 
@@ -54,20 +59,24 @@ func main() {
 		Addr:              cfg.Addr(),
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {
-		log.Printf("guest-service listening on %s", cfg.Addr())
+		slog.Info("guest-service listening", "addr", cfg.Addr())
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatal(err)
+			slog.Error("server error", "error", err)
+			os.Exit(1)
 		}
 	}()
 
 	<-ctx.Done()
-	log.Println("guest-service shutting down")
+	slog.Info("guest-service shutting down")
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelShutdown()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Printf("shutdown error: %v", err)
+		slog.Error("shutdown error", "error", err)
 	}
 }

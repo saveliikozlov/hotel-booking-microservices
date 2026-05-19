@@ -6,25 +6,30 @@ import (
 	"testing"
 	"time"
 
-	"booking/shared/platform/daterange"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
 )
+
+var fixedNow = time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+
+func fixedClock() time.Time { return fixedNow }
 
 func TestServiceCreateRejectsCapacityBeforeGuestLookups(t *testing.T) {
 	roomID := uuid.New()
 	guestIDs := []uuid.UUID{uuid.New(), uuid.New()}
 	repo := &fakeBookingCreator{}
 	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 1}}
-	guests := &countingGuestClient{exists: true}
-	svc := NewService(repo, hotel, guests)
+	guests := &countingGuestClient{missing: nil}
+	svc := NewService(repo, hotel, guests, fixedClock)
 
 	_, err := svc.Create(context.Background(), CreateBookingArgs{
 		RoomID:       roomID,
 		GuestIDs:     guestIDs,
 		CheckInDate:  "2099-06-01",
 		CheckOutDate: "2099-06-03",
-	}, time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC))
+	})
 
 	if !errors.Is(err, ErrGuestCapacityExceeded) {
 		t.Fatalf("error = %v, want ErrGuestCapacityExceeded", err)
@@ -39,15 +44,15 @@ func TestServiceCreatePersistsPendingBooking(t *testing.T) {
 	guestID := uuid.New()
 	repo := &fakeBookingCreator{}
 	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 2}}
-	guests := &countingGuestClient{exists: true}
-	svc := NewService(repo, hotel, guests)
+	guests := &countingGuestClient{missing: nil}
+	svc := NewService(repo, hotel, guests, fixedClock)
 
 	created, err := svc.Create(context.Background(), CreateBookingArgs{
 		RoomID:       roomID,
 		GuestIDs:     []uuid.UUID{guestID},
 		CheckInDate:  "2099-06-01",
 		CheckOutDate: "2099-06-03",
-	}, time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC))
+	})
 
 	if err != nil {
 		t.Fatalf("Create error = %v", err)
@@ -64,14 +69,14 @@ func TestServiceAvailabilityReturnsNotFoundForUnknownRoom(t *testing.T) {
 	roomID := uuid.New()
 	repo := &fakeBookingCreator{}
 	hotel := fakeHotelClient{err: ErrNotFound}
-	guests := &countingGuestClient{exists: true}
-	svc := NewService(repo, hotel, guests)
+	guests := &countingGuestClient{missing: nil}
+	svc := NewService(repo, hotel, guests, fixedClock)
 
 	_, err := svc.Availability(context.Background(), CheckAvailabilityArgs{
 		RoomID:       roomID,
 		CheckInDate:  "2099-06-01",
 		CheckOutDate: "2099-06-03",
-	}, time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC))
+	})
 
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("error = %v, want ErrNotFound", err)
@@ -82,14 +87,14 @@ func TestServiceAvailabilityReturnsUnavailableForOverlap(t *testing.T) {
 	roomID := uuid.New()
 	repo := &fakeBookingCreator{overlap: true}
 	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 2}}
-	guests := &countingGuestClient{exists: true}
-	svc := NewService(repo, hotel, guests)
+	guests := &countingGuestClient{missing: nil}
+	svc := NewService(repo, hotel, guests, fixedClock)
 
 	result, err := svc.Availability(context.Background(), CheckAvailabilityArgs{
 		RoomID:       roomID,
 		CheckInDate:  "2099-06-01",
 		CheckOutDate: "2099-06-03",
-	}, time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC))
+	})
 
 	if err != nil {
 		t.Fatalf("Availability error = %v", err)
@@ -104,7 +109,7 @@ type fakeBookingCreator struct {
 	createdGuestIDs []uuid.UUID
 }
 
-func (f *fakeBookingCreator) List(context.Context) ([]Booking, error) {
+func (f *fakeBookingCreator) List(context.Context, pagination.Page) ([]Booking, error) {
 	return nil, nil
 }
 
@@ -146,13 +151,13 @@ func (f *fakeBookingCreator) Delete(context.Context, uuid.UUID) error {
 }
 
 type countingGuestClient struct {
-	exists bool
-	calls  int
+	missing []uuid.UUID
+	calls   int
 }
 
-func (f *countingGuestClient) GuestExists(context.Context, uuid.UUID) (bool, error) {
+func (f *countingGuestClient) MissingGuests(_ context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
 	f.calls++
-	return f.exists, nil
+	return f.missing, nil
 }
 
 type fakeHotelClient struct {

@@ -6,7 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"booking/services/guest/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
 )
@@ -33,7 +34,7 @@ type fakeGuestService struct {
 	listCalls int
 }
 
-func (f *fakeGuestService) List(context.Context) ([]app.Guest, error) {
+func (f *fakeGuestService) List(_ context.Context, _ pagination.Page) ([]app.Guest, error) {
 	f.listCalls++
 	return f.guests, nil
 }
@@ -42,6 +43,9 @@ func (f *fakeGuestService) Get(context.Context, uuid.UUID) (app.Guest, error) {
 }
 func (f *fakeGuestService) GetByEmail(context.Context, string) (app.Guest, error) {
 	return app.Guest{}, nil
+}
+func (f *fakeGuestService) ExistingIDs(context.Context, []uuid.UUID) ([]uuid.UUID, error) {
+	return nil, nil
 }
 func (f *fakeGuestService) Create(context.Context, app.CreateGuestArgs) (app.Guest, error) {
 	return app.Guest{}, nil

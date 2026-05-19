@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"booking/services/hotel/internal/adapters/postgres"
-	"booking/services/hotel/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/adapters/postgres"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/app"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"

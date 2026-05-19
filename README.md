@@ -146,6 +146,15 @@ Room availability is owned by BookingService (`GET /api/bookings/availability`).
 HotelService no longer proxies it, so there is no circular dependency between
 the two services.
 
+**Pragmatic shortcuts:** The shared PostgreSQL database and synchronous HTTP calls
+between services are deliberate simplifications for this learning context, not a
+recommended target architecture. In production you would typically use separate
+databases per service and asynchronous messaging. One concrete consequence of the
+shared DB is the `rooms` row lock acquired inside `CreatePending`: BookingService
+locks the room row for the duration of the overlap check + insert to prevent
+double-booking races, which is only possible because both services share the same
+database.
+
 ## Database
 
 The shared schema is defined in [migrations/000001_init.up.sql](migrations/000001_init.up.sql).

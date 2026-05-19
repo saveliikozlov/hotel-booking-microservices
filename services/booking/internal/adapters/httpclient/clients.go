@@ -1,19 +1,24 @@
 package httpclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
-	"booking/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
 
 	"github.com/google/uuid"
 )
+
+const maxBackoff = 2 * time.Second
 
 type HTTPHotelClient struct {
 	baseURL string
@@ -34,7 +39,7 @@ func NewHTTPGuestClient(baseURL string) *HTTPGuestClient {
 }
 
 func (c *HTTPHotelClient) GetRoom(ctx context.Context, id uuid.UUID) (app.RoomDetails, error) {
-	resp, err := doWithRetry(ctx, c.client, http.MethodGet, c.baseURL+"/api/rooms/"+id.String())
+	resp, err := doWithRetry(ctx, c.client, http.MethodGet, c.baseURL+"/api/rooms/"+id.String(), nil)
 	if err != nil {
 		return app.RoomDetails{}, err
 	}
@@ -53,42 +58,69 @@ func (c *HTTPHotelClient) GetRoom(ctx context.Context, id uuid.UUID) (app.RoomDe
 	return room, json.NewDecoder(resp.Body).Decode(&room)
 }
 
-func (c *HTTPGuestClient) GuestExists(ctx context.Context, id uuid.UUID) (bool, error) {
-	resp, err := doWithRetry(ctx, c.client, http.MethodGet, c.baseURL+"/api/guests/"+id.String())
+type existsRequest struct {
+	IDs []uuid.UUID `json:"ids"`
+}
+
+type existsResponse struct {
+	Missing []uuid.UUID `json:"missing"`
+}
+
+// MissingGuests calls POST /api/guests/exists and returns the subset of IDs
+// that do not exist. The endpoint is read-only so retries are safe.
+func (c *HTTPGuestClient) MissingGuests(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
+	body, err := json.Marshal(existsRequest{IDs: ids})
 	if err != nil {
-		return false, err
+		return nil, err
+	}
+	resp, err := doWithRetry(ctx, c.client, http.MethodPost, c.baseURL+"/api/guests/exists", body)
+	if err != nil {
+		return nil, err
 	}
 	defer func() {
 		if err := closeResponseBody(resp.Body); err != nil {
 			slog.Warn("close guest service response body", "error", err)
 		}
 	}()
-	if resp.StatusCode == http.StatusNotFound {
-		return false, nil
-	}
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("guest service returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("guest service returned %d", resp.StatusCode)
 	}
-	return true, nil
+	var result existsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, err
+	}
+	return result.Missing, nil
 }
 
-// doWithRetry issues a GET with up to 3 attempts and exponential backoff on
-// network errors and 5xx responses. Only safe for idempotent requests.
-func doWithRetry(ctx context.Context, client *http.Client, method, url string) (*http.Response, error) {
+// doWithRetry issues a request with up to 3 attempts. It retries on network
+// errors and HTTP 429, 503, and 5xx responses. Backoff is exponential with
+// ±25% jitter; Retry-After header (when present) overrides the computed wait,
+// clamped to maxBackoff.
+func doWithRetry(ctx context.Context, client *http.Client, method, url string, body []byte) (*http.Response, error) {
 	const maxAttempts = 3
-	backoff := 100 * time.Millisecond
+	baseBackoff := 100 * time.Millisecond
 
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, method, url, nil)
+		var reqBody io.Reader
+		if body != nil {
+			reqBody = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, url, reqBody)
 		if err != nil {
 			return nil, err
 		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		resp, err := client.Do(req)
-		if err == nil && resp.StatusCode < 500 {
+		if err == nil && !shouldRetry(resp.StatusCode) {
 			return resp, nil
 		}
+
+		var retryAfter time.Duration
 		if resp != nil {
+			retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
 			lastErr = fmt.Errorf("%s %s returned %d", method, url, resp.StatusCode)
 			if err := drainAndCloseResponseBody(resp.Body); err != nil {
 				slog.Warn("drain and close downstream response body", "url", url, "error", err)
@@ -96,18 +128,56 @@ func doWithRetry(ctx context.Context, client *http.Client, method, url string) (
 		} else {
 			lastErr = err
 		}
+
 		if attempt == maxAttempts {
 			break
 		}
+
 		slog.Warn("downstream call failed, retrying", "url", url, "attempt", attempt, "error", lastErr)
+
+		var wait time.Duration
+		if retryAfter > 0 {
+			wait = min(retryAfter, maxBackoff)
+		} else {
+			// ±25% jitter: multiply by a value in [0.75, 1.25)
+			jitter := time.Duration(float64(baseBackoff) * (0.75 + rand.Float64()*0.5))
+			wait = min(jitter, maxBackoff)
+			baseBackoff *= 2
+		}
+
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(backoff):
+		case <-time.After(wait):
 		}
-		backoff *= 2
 	}
 	return nil, lastErr
+}
+
+func shouldRetry(status int) bool {
+	return status == http.StatusTooManyRequests ||
+		status == http.StatusServiceUnavailable ||
+		status >= 500
+}
+
+// parseRetryAfter parses a Retry-After header value as seconds or HTTP-date.
+func parseRetryAfter(v string) time.Duration {
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		return time.Duration(secs) * time.Second
+	}
+	for _, layout := range []string{time.RFC1123, time.RFC850, time.ANSIC} {
+		if t, err := time.Parse(layout, v); err == nil {
+			d := time.Until(t)
+			if d < 0 {
+				return 0
+			}
+			return d
+		}
+	}
+	return 0
 }
 
 func closeResponseBody(body io.Closer) error {
