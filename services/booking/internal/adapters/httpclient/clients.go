@@ -141,7 +141,7 @@ func doWithRetry(ctx context.Context, client *http.Client, method, url string, b
 			wait = min(retryAfter, maxBackoff)
 		} else {
 			// ±25% jitter: multiply by a value in [0.75, 1.25)
-			jitter := time.Duration(float64(baseBackoff) * (0.75 + rand.Float64()*0.5))
+			jitter := time.Duration(float64(baseBackoff) * (0.75 + rand.Float64()*0.5)) //#nosec G404 -- math/rand is intentional; jitter does not require cryptographic randomness
 			wait = min(jitter, maxBackoff)
 			baseBackoff *= 2
 		}
