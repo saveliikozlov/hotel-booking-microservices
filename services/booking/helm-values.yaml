@@ -1,0 +1,27 @@
+replicaCount: 2
+
+image:
+  pullPolicy: Always
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 5002
+
+ingress:
+  enabled: true
+  host: booking-team-04.34.118.114.176.nip.io
+  ingressClassName: nginx
+
+env:
+  - name: PORT
+    value: "5002"
+  - name: HOTEL_SERVICE_URL
+    value: "http://hotel-service"
+  - name: GUEST_SERVICE_URL
+    value: "http://guest-service"
+
+envFromSecrets:
+  - name: DATABASE_URL
+    secretName: db-secrets
+    secretKey: DATABASE_URL

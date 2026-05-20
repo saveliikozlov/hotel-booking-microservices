@@ -1,0 +1,31 @@
+# Default values — overridden by each service's helm-values.yaml
+replicaCount: 2
+
+image:
+  repository: ""
+  tag: "latest"
+  pullPolicy: Always
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+ingress:
+  enabled: true
+  host: ""  # e.g. product.34.118.114.176.nip.io
+  ingressClassName: nginx
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+startupProbe:
+  failureThreshold: 30
+  periodSeconds: 10
+
+env: []

@@ -8,6 +8,52 @@ Small Go-based hotel booking system split into three HTTP services:
 
 The project is intentionally structured as a distributed-system example, but all three services use the same PostgreSQL database in this version.
 
+## Deployment (Kubernetes / GKE)
+
+The `booking-service` is deployed to a Google Kubernetes Engine cluster and is
+publicly accessible over the internet.
+
+**Public URL:** http://booking-team-04.34.118.114.176.nip.io
+
+Health check (returns `200 OK`):
+
+```bash
+curl http://booking-team-04.34.118.114.176.nip.io/readyz # Should be ready
+```
+
+### Team
+
+- Savelii Kozlov
+- David Kovalenko
+
+
+### How to trigger a new deploy
+
+Every push to the `develop` branch runs
+[.github/workflows/deploy-booking.yml](.github/workflows/deploy-booking.yml),
+which deploys automatically with no manual steps:
+
+1. **CI** — builds and tests the Go code (`go build`, `go fmt`, `staticcheck`,
+   `gosec`, `go test -cover`).
+2. **Build & push** — builds the Docker image and pushes it to Google Artifact
+   Registry, tagged with the commit SHA.
+3. **Deploy** — runs `helm upgrade --install` against the GKE cluster, updating
+   the Deployment image to the new SHA and waiting for the rollout to finish.
+
+To deploy a new version, push (or merge) your changes to `develop`:
+
+```bash
+git checkout develop
+git pull
+# ... make changes ...
+git commit -am "your change"
+git push origin develop
+```
+
+The Kubernetes manifests live in [helm/service](helm/service); per-service
+overrides (replica count, ports, ingress host) are in
+[services/booking/helm-values.yaml](services/booking/helm-values.yaml).
+
 ## Quick Start
 
 ### Requirements
