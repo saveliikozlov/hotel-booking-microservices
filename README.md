@@ -13,12 +13,12 @@ The project is intentionally structured as a distributed-system example, but all
 The `booking-service` is deployed to a Google Kubernetes Engine cluster and is
 publicly accessible over the internet.
 
-**Public URL:** http://booking-team-04.34.118.114.176.nip.io
+**Public URL:** `http://<service>-team-04.34.118.114.176.nip.io`
 
-Health check (returns `200 OK`):
+Readiness probe (service and DB is alive):
 
 ```bash
-curl http://booking-team-04.34.118.114.176.nip.io/readyz # Should be ready
+curl http://<service>-team-04.34.118.114.176.nip.io/readyz # Should be ready
 ```
 
 ### Team
@@ -50,9 +50,9 @@ git commit -am "your change"
 git push origin develop
 ```
 
-The Kubernetes manifests live in [helm/service](helm/service); per-service
-overrides (replica count, ports, ingress host) are in
-[services/booking/helm-values.yaml](services/booking/helm-values.yaml).
+The Kubernetes manifests live in [helm/service](helm/service); 
+per-service overrides (replica count, ports, ingress host) are in
+`services/<service>/helm-values.yaml`.
 
 ## Quick Start
 
@@ -187,19 +187,6 @@ Cross-service calls are synchronous HTTP:
 
 - BookingService calls HotelService for room details.
 - BookingService calls GuestService to validate guests.
-
-Room availability is owned by BookingService (`GET /api/bookings/availability`).
-HotelService no longer proxies it, so there is no circular dependency between
-the two services.
-
-**Pragmatic shortcuts:** The shared PostgreSQL database and synchronous HTTP calls
-between services are deliberate simplifications for this learning context, not a
-recommended target architecture. In production you would typically use separate
-databases per service and asynchronous messaging. One concrete consequence of the
-shared DB is the `rooms` row lock acquired inside `CreatePending`: BookingService
-locks the room row for the duration of the overlap check + insert to prevent
-double-booking races, which is only possible because both services share the same
-database.
 
 ## Database
 
