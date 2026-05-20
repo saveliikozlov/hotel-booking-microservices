@@ -213,7 +213,7 @@ go test ./...
 Integration tests:
 
 ```bash
-go test -tags=integration ./services/booking/internal/adapters/postgres ./services/hotel/internal/adapters/postgres
+go test -tags=integration ./...
 ```
 
 The integration tests use Testcontainers and require Docker.
