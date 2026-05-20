@@ -37,12 +37,12 @@ func WriteDecodeError(w http.ResponseWriter, err error) {
 }
 
 // NotFoundHandler returns a JSON 404 envelope. Register with chi.Router.NotFound.
-func NotFoundHandler(w http.ResponseWriter, r *http.Request) {
+func NotFoundHandler(w http.ResponseWriter, _ *http.Request) {
 	WriteError(w, http.StatusNotFound, "not_found", "resource not found")
 }
 
 // MethodNotAllowedHandler returns a JSON 405 envelope. Register with chi.Router.MethodNotAllowed.
-func MethodNotAllowedHandler(w http.ResponseWriter, r *http.Request) {
+func MethodNotAllowedHandler(w http.ResponseWriter, _ *http.Request) {
 	WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 }
 
