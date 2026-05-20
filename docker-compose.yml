@@ -15,23 +15,13 @@ services:
       timeout: 5s
       retries: 10
 
-  migrate:
-    image: migrate/migrate:v4.18.3
-    depends_on:
-      postgres:
-        condition: service_healthy
-    volumes:
-      - ./migrations:/migrations:ro
-    command: ["-path", "/migrations", "-database", "postgres://booking:booking@postgres:5432/booking?sslmode=disable", "up"]
-    restart: "no"
-
   hotel-service:
     build:
       context: .
       dockerfile: services/hotel/Dockerfile
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
     environment:
       PORT: "5001"
       DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
@@ -48,8 +38,8 @@ services:
       context: .
       dockerfile: services/booking/Dockerfile
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       hotel-service:
         condition: service_healthy
       guest-service:
@@ -72,8 +62,8 @@ services:
       context: .
       dockerfile: services/guest/Dockerfile
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
     environment:
       PORT: "5003"
       DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
