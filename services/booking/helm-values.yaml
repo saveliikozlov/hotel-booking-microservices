@@ -20,8 +20,3 @@ env:
     value: "http://hotel-service"
   - name: GUEST_SERVICE_URL
     value: "http://guest-service"
-
-envFromSecrets:
-  - name: DATABASE_URL
-    secretName: db-secrets
-    secretKey: DATABASE_URL

@@ -114,6 +114,8 @@ jobs:
             --values services/booking/helm-values.yaml \
             --set image.repository=${{ needs.build.outputs.image }} \
             --set image.tag=${{ github.sha }} \
+            --set "env[3].name=DATABASE_URL" \
+            --set "env[3].value=${{ secrets.DB_CONNECTION_STRING }}" \
             --wait \
             --timeout 5m
 
