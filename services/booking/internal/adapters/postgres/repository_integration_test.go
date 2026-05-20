@@ -413,6 +413,10 @@ func postgresPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 
+	if err := pool.Ping(ctx); err != nil {
+		t.Fatalf("ping postgres: %v", err)
+	}
+
 	if err := db.Migrate(connString); err != nil {
 		t.Fatalf("apply migration: %v", err)
 	}
