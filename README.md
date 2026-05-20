@@ -10,15 +10,21 @@ The project is intentionally structured as a distributed-system example, but all
 
 ## Deployment (Kubernetes / GKE)
 
-The `booking-service` is deployed to a Google Kubernetes Engine cluster and is
+The services are deployed to a Google Kubernetes Engine cluster and are
 publicly accessible over the internet.
 
-**Public URL:** `http://<service>-team-04.34.118.114.176.nip.io`
+Public URLs:
 
-Readiness probe (service and DB is alive):
+- BookingService: `http://booking-team-04.34.118.114.176.nip.io`
+- GuestService: `http://guest-team-04.34.118.114.176.nip.io`
+- HotelService: `http://hotel-team-04.34.118.114.176.nip.io`
+
+Readiness probes (service and DB are alive):
 
 ```bash
-curl http://<service>-team-04.34.118.114.176.nip.io/readyz # Should be ready
+curl http://booking-team-04.34.118.114.176.nip.io/readyz
+curl http://guest-team-04.34.118.114.176.nip.io/readyz
+curl http://hotel-team-04.34.118.114.176.nip.io/readyz
 ```
 
 ### Team
@@ -29,9 +35,15 @@ curl http://<service>-team-04.34.118.114.176.nip.io/readyz # Should be ready
 
 ### How to trigger a new deploy
 
-Every push to the `develop` branch runs
-[.github/workflows/deploy-booking.yml](.github/workflows/deploy-booking.yml),
-which deploys automatically with no manual steps:
+Pushes to the `develop` branch run the service CI/CD workflows when relevant
+files change:
+
+- [.github/workflows/deploy-booking.yml](.github/workflows/deploy-booking.yml)
+- [.github/workflows/deploy-guest.yml](.github/workflows/deploy-guest.yml)
+- [.github/workflows/deploy-hotel.yml](.github/workflows/deploy-hotel.yml)
+
+Push to any other branch (with relevant files change) only triggers CI.
+Each workflow deploys automatically with no manual steps:
 
 1. **CI** — builds and tests the Go code (`go build`, `go fmt`, `staticcheck`,
    `gosec`, `go test -cover`).
