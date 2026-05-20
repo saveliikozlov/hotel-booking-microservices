@@ -97,7 +97,7 @@ func (h *Handler) getHotel(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) createHotel(w http.ResponseWriter, r *http.Request) {
 	var request CreateHotelRequest
 	if err := httpjson.Decode(r, &request); err != nil {
-		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "invalid JSON body")
+		httpjson.WriteDecodeError(w, err)
 		return
 	}
 	hotel, err := h.service.CreateHotel(r.Context(), app.CreateHotelArgs{
@@ -126,7 +126,7 @@ func (h *Handler) updateHotel(w http.ResponseWriter, r *http.Request) {
 	}
 	var request UpdateHotelRequest
 	if err := httpjson.Decode(r, &request); err != nil {
-		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "invalid JSON body")
+		httpjson.WriteDecodeError(w, err)
 		return
 	}
 	hotel, err := h.service.UpdateHotel(r.Context(), id, app.UpdateHotelArgs{
@@ -212,7 +212,7 @@ func (h *Handler) getRoom(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) createRoom(w http.ResponseWriter, r *http.Request) {
 	var request CreateRoomRequest
 	if err := httpjson.Decode(r, &request); err != nil {
-		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "invalid JSON body")
+		httpjson.WriteDecodeError(w, err)
 		return
 	}
 	room, err := h.service.CreateRoom(r.Context(), app.CreateRoomArgs{
@@ -241,7 +241,7 @@ func (h *Handler) updateRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	var request UpdateRoomRequest
 	if err := httpjson.Decode(r, &request); err != nil {
-		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "invalid JSON body")
+		httpjson.WriteDecodeError(w, err)
 		return
 	}
 	room, err := h.service.UpdateRoom(r.Context(), id, app.UpdateRoomArgs{
@@ -307,8 +307,10 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", validationErr.Message)
 	case errors.Is(err, app.ErrNotFound):
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
-	case errors.Is(err, app.ErrReferenced), errors.Is(err, app.ErrDuplicate):
-		httpjson.WriteError(w, http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, app.ErrDuplicate):
+		httpjson.WriteError(w, http.StatusConflict, "conflict", "room number already exists for this hotel")
+	case errors.Is(err, app.ErrReferenced):
+		httpjson.WriteError(w, http.StatusConflict, "conflict", "cannot delete: resource is still referenced by other records")
 	default:
 		internalError(w, r, "request failed", err)
 	}

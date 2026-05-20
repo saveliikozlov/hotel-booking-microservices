@@ -82,7 +82,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	var request CreateBookingRequest
 	if err := httpjson.Decode(r, &request); err != nil {
-		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "invalid JSON body")
+		httpjson.WriteDecodeError(w, err)
 		return
 	}
 	created, err := h.service.Create(r.Context(), app.CreateBookingArgs{
@@ -230,7 +230,7 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, app.ErrConflict):
 		httpjson.WriteError(w, http.StatusConflict, "booking_conflict", "room is not available for the requested date range")
 	case errors.Is(err, app.ErrReferenced):
-		httpjson.WriteError(w, http.StatusConflict, "conflict", "record is referenced by another resource")
+		httpjson.WriteError(w, http.StatusConflict, "conflict", "cannot delete: booking is referenced by another resource")
 	case errors.Is(err, app.ErrExpiredPending):
 		httpjson.WriteError(w, http.StatusConflict, "conflict", "pending booking has expired")
 	case errors.Is(err, app.ErrInvalidTransition):

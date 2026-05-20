@@ -99,7 +99,7 @@ func (h *Handler) getByEmail(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) checkExists(w http.ResponseWriter, r *http.Request) {
 	var req ExistsRequest
 	if err := httpjson.Decode(r, &req); err != nil {
-		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "invalid JSON body")
+		httpjson.WriteDecodeError(w, err)
 		return
 	}
 	for _, id := range req.IDs {
@@ -140,7 +140,7 @@ func (h *Handler) checkExists(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	var request CreateGuestRequest
 	if err := httpjson.Decode(r, &request); err != nil {
-		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "invalid JSON body")
+		httpjson.WriteDecodeError(w, err)
 		return
 	}
 	g, err := h.service.Create(r.Context(), app.CreateGuestArgs{
@@ -168,7 +168,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	var request UpdateGuestRequest
 	if err := httpjson.Decode(r, &request); err != nil {
-		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "invalid JSON body")
+		httpjson.WriteDecodeError(w, err)
 		return
 	}
 	g, err := h.service.Update(r.Context(), id, app.UpdateGuestArgs{
@@ -234,8 +234,10 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", validationErr.Message)
 	case errors.Is(err, app.ErrNotFound):
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
-	case errors.Is(err, app.ErrReferenced), errors.Is(err, app.ErrDuplicate):
-		httpjson.WriteError(w, http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, app.ErrDuplicate):
+		httpjson.WriteError(w, http.StatusConflict, "conflict", "a guest with this email already exists")
+	case errors.Is(err, app.ErrReferenced):
+		httpjson.WriteError(w, http.StatusConflict, "conflict", "cannot delete guest: still referenced by a booking")
 	default:
 		internalError(w, r, "request failed", err)
 	}

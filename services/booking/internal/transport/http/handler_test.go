@@ -18,6 +18,22 @@ import (
 
 var fixedNow = time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 
+func TestBookingUnknownRouteReturnsJSONNotFound(t *testing.T) {
+	router := NewRouter(app.NewService(&fakeStore{}, nil, nil, nil))
+	req := httptest.NewRequest(http.MethodGet, "/api/nonexistent", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("content-type = %q, want application/json", ct)
+	}
+	if !strings.Contains(rec.Body.String(), `"code":"not_found"`) {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
 func TestCreateRejectsMissingGuestsBeforeCallingDependencies(t *testing.T) {
 	fixedClk := clock.Clock(func() time.Time { return fixedNow })
 	router := NewRouter(app.NewService(&fakeStore{}, nil, nil, fixedClk))
