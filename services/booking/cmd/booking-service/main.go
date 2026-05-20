@@ -37,6 +37,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := db.Migrate(cfg.DatabaseURL); err != nil {
+		slog.Error("migration failed", "error", err)
+		os.Exit(1)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
