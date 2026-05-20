@@ -1,0 +1,18 @@
+replicaCount: 2
+
+image:
+  pullPolicy: Always
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 5001
+
+ingress:
+  enabled: true
+  host: hotel-team-04.34.118.114.176.nip.io
+  ingressClassName: nginx
+
+env:
+  - name: PORT
+    value: "5001"
