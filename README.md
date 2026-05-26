@@ -15,16 +15,16 @@ publicly accessible over the internet.
 
 Public URLs:
 
-- BookingService: `http://booking-team-04.34.118.114.176.nip.io`
-- GuestService: `http://guest-team-04.34.118.114.176.nip.io`
-- HotelService: `http://hotel-team-04.34.118.114.176.nip.io`
+- BookingService: `http://booking-team-04.34.116.253.250.nip.io`
+- GuestService: `http://guest-team-04.34.116.253.250.nip.io`
+- HotelService: `http://hotel-team-04.34.116.253.250.nip.io`
 
 Readiness probes (service and DB are alive):
 
 ```bash
-curl http://booking-team-04.34.118.114.176.nip.io/readyz
-curl http://guest-team-04.34.118.114.176.nip.io/readyz
-curl http://hotel-team-04.34.118.114.176.nip.io/readyz
+curl http://booking-team-04.34.116.253.250.nip.io/readyz
+curl http://guest-team-04.34.116.253.250.nip.io/readyz
+curl http://hotel-team-04.34.116.253.250.nip.io/readyz
 ```
 
 ### Team
