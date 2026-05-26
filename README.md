@@ -8,6 +8,64 @@ Small Go-based hotel booking system split into three HTTP services:
 
 The project is intentionally structured as a distributed-system example, but all three services use the same PostgreSQL database in this version.
 
+## Deployment (Kubernetes / GKE)
+
+The services are deployed to a Google Kubernetes Engine cluster and are
+publicly accessible over the internet.
+
+Public URLs:
+
+- BookingService: `http://booking-team-04.34.116.253.250.nip.io`
+- GuestService: `http://guest-team-04.34.116.253.250.nip.io`
+- HotelService: `http://hotel-team-04.34.116.253.250.nip.io`
+
+Readiness probes (service and DB are alive):
+
+```bash
+curl http://booking-team-04.34.116.253.250.nip.io/readyz
+curl http://guest-team-04.34.116.253.250.nip.io/readyz
+curl http://hotel-team-04.34.116.253.250.nip.io/readyz
+```
+
+### Team
+
+- Savelii Kozlov
+- David Kovalenko
+
+
+### How to trigger a new deploy
+
+Pushes to the `develop` branch run the service CI/CD workflows when relevant
+files change:
+
+- [.github/workflows/deploy-booking.yml](.github/workflows/deploy-booking.yml)
+- [.github/workflows/deploy-guest.yml](.github/workflows/deploy-guest.yml)
+- [.github/workflows/deploy-hotel.yml](.github/workflows/deploy-hotel.yml)
+
+Push to any other branch (with relevant files change) only triggers CI.
+Each workflow deploys automatically with no manual steps:
+
+1. **CI** — builds and tests the Go code (`go build`, `go fmt`, `staticcheck`,
+   `gosec`, `go test -cover`).
+2. **Build & push** — builds the Docker image and pushes it to Google Artifact
+   Registry, tagged with the commit SHA.
+3. **Deploy** — runs `helm upgrade --install` against the GKE cluster, updating
+   the Deployment image to the new SHA and waiting for the rollout to finish.
+
+To deploy a new version, push (or merge) your changes to `develop`:
+
+```bash
+git checkout develop
+git pull
+# ... make changes ...
+git commit -am "your change"
+git push origin develop
+```
+
+The Kubernetes manifests live in [helm/service](helm/service); 
+per-service overrides (replica count, ports, ingress host) are in
+`services/<service>/helm-values.yaml`.
+
 ## Quick Start
 
 ### Requirements
@@ -142,19 +200,6 @@ Cross-service calls are synchronous HTTP:
 - BookingService calls HotelService for room details.
 - BookingService calls GuestService to validate guests.
 
-Room availability is owned by BookingService (`GET /api/bookings/availability`).
-HotelService no longer proxies it, so there is no circular dependency between
-the two services.
-
-**Pragmatic shortcuts:** The shared PostgreSQL database and synchronous HTTP calls
-between services are deliberate simplifications for this learning context, not a
-recommended target architecture. In production you would typically use separate
-databases per service and asynchronous messaging. One concrete consequence of the
-shared DB is the `rooms` row lock acquired inside `CreatePending`: BookingService
-locks the room row for the duration of the overlap check + insert to prevent
-double-booking races, which is only possible because both services share the same
-database.
-
 ## Database
 
 The shared schema is defined in [migrations/000001_init.up.sql](migrations/000001_init.up.sql).
@@ -180,7 +225,7 @@ go test ./...
 Integration tests:
 
 ```bash
-go test -tags=integration ./services/booking/internal/adapters/postgres ./services/hotel/internal/adapters/postgres
+go test -tags=integration ./...
 ```
 
 The integration tests use Testcontainers and require Docker.
