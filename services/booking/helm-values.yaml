@@ -20,3 +20,5 @@ env:
     value: "http://hotel-service"
   - name: GUEST_SERVICE_URL
     value: "http://guest-service"
+  - name: OTEL_ENDPOINT
+    value: "otel-collector-opentelemetry-collector.team-04.svc.cluster.local:4317"
