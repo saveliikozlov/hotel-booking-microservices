@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/app/metrics"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
@@ -22,11 +23,15 @@ type Store interface {
 }
 
 type Service struct {
-	store Store
+	store   Store
+	metrics metrics.Metrics
 }
 
-func NewService(store Store) *Service {
-	return &Service{store: store}
+func NewService(store Store, m metrics.Metrics) *Service {
+	if m == nil {
+		m = metrics.NoOp{}
+	}
+	return &Service{store: store, metrics: m}
 }
 
 func (s *Service) ListHotels(ctx context.Context, page pagination.Page, includeRooms bool) ([]Hotel, error) {
@@ -70,7 +75,12 @@ func (s *Service) CreateRoom(ctx context.Context, args CreateRoomArgs) (Room, er
 	if err != nil {
 		return Room{}, err
 	}
-	return s.store.CreateRoom(ctx, room)
+	created, err := s.store.CreateRoom(ctx, room)
+	if err != nil {
+		return Room{}, err
+	}
+	s.metrics.RoomCreated(ctx, created.Type, created.PricePerNightCents)
+	return created, nil
 }
 
 func (s *Service) UpdateRoom(ctx context.Context, id uuid.UUID, args UpdateRoomArgs) (Room, error) {
