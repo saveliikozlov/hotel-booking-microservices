@@ -20,8 +20,15 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/db"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/swagger"
-
 	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/contrib/bridges/otelslog"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
+	"go.opentelemetry.io/otel/log/global"
+	"go.opentelemetry.io/otel/sdk/log"
+	"go.opentelemetry.io/otel/sdk/resource"
+	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 // @title Booking Service API
@@ -29,7 +36,8 @@ import (
 // @description Booking workflow service.
 // @BasePath /
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
 	cfg, err := config.LoadBooking()
 	if err != nil {
@@ -37,13 +45,25 @@ func main() {
 		os.Exit(1)
 	}
 
+	lp, err := NewLoggerProvider(ctx, cfg.OtelEndpoint)
+	if err != nil {
+		slog.Error("otel logger provider", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := lp.Shutdown(ctx); err != nil {
+			slog.Error("logger provider shutdown", "error", err)
+		}
+	}()
+
+	global.SetLoggerProvider(lp)
+	handler := otelslog.NewHandler("booking-service")
+	slog.SetDefault(slog.New(handler))
+
 	if err := db.Migrate(cfg.DatabaseURL); err != nil {
 		slog.Error("migration failed", "error", err)
 		os.Exit(1)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -88,4 +108,29 @@ func main() {
 		slog.Error("shutdown error", "error", err)
 	}
 	<-cleanupDone
+}
+
+func NewLoggerProvider(ctx context.Context, endpoint string) (*log.LoggerProvider, error) {
+	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return nil, err
+	}
+
+	exporter, err := otlploggrpc.New(ctx, otlploggrpc.WithGRPCConn(conn))
+	if err != nil {
+		return nil, err
+	}
+
+	res := resource.NewWithAttributes(
+		semconv.SchemaURL,
+		semconv.ServiceName("booking-service"),
+		semconv.ServiceVersion("2.0.0"),
+	)
+
+	provider := log.NewLoggerProvider(
+		log.WithProcessor(log.NewBatchProcessor(exporter)),
+		log.WithResource(res),
+	)
+
+	return provider, nil
 }

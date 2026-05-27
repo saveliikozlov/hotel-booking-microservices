@@ -3,10 +3,10 @@ package postgres
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
@@ -106,7 +106,7 @@ func (r *Repository) CreatePending(ctx context.Context, roomID uuid.UUID, checkI
 	}
 	defer func() {
 		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-			slog.Warn("rollback create pending transaction", "error", rollbackErr)
+			correlation.Logger(ctx).Warn("rollback create pending transaction", "error", rollbackErr)
 		}
 	}()
 
@@ -316,7 +316,7 @@ func (r *Repository) ExpirePending(ctx context.Context, now time.Time) (int64, e
 	}
 	defer func() {
 		if _, unlockErr := conn.Exec(ctx, `select pg_advisory_unlock($1)`, LockExpirePendingBookings); unlockErr != nil {
-			slog.Warn("unlock expire pending advisory lock", "error", unlockErr)
+			correlation.Logger(ctx).Warn("unlock expire pending advisory lock", "error", unlockErr)
 		}
 	}()
 
