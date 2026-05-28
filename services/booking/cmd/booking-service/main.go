@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -23,9 +24,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // @title Booking Service API
@@ -69,6 +73,11 @@ func main() {
 	}()
 	otel.SetMeterProvider(mp)
 
+	if err := runtime.Start(runtime.WithMinimumReadMemStatsInterval(15 * time.Second)); err != nil {
+		slog.Error("runtime instrumentation", "error", err)
+		os.Exit(1)
+	}
+
 	tp, err := NewTracerProvider(ctx, cfg.OtelEndpoint)
 	if err != nil {
 		slog.Error("tracer provider", "error", err)
@@ -100,6 +109,8 @@ func main() {
 	defer pool.Close()
 
 	router := chi.NewRouter()
+	router.Use(otelhttp.NewMiddleware("booking-service", otelhttp.WithFilter(isTraceable)))
+	router.Use(RouteAttrMiddleware)
 	health.Register(router, pool)
 	swagger.Register(router)
 
@@ -116,7 +127,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),
-		Handler:           otelhttp.NewHandler(router, "booking-service"),
+		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -139,4 +150,18 @@ func main() {
 		slog.Error("shutdown error", "error", err)
 	}
 	<-cleanupDone
+}
+
+func isTraceable(r *http.Request) bool {
+	p := r.URL.Path
+	return p != "/healthz" && p != "/readyz" && !strings.HasPrefix(p, "/swagger")
+}
+
+func RouteAttrMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+		if route := chi.RouteContext(r.Context()).RoutePattern(); route != "" {
+			trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("http.route", route))
+		}
+	})
 }

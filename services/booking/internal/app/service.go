@@ -79,16 +79,16 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 		return Booking{}, ErrNotFound
 	}
 	if err != nil {
-		correlation.Logger(ctx).Error("hotel service unavailable", "room_id", args.RoomID.String(), "error", err)
+		correlation.Logger(ctx).ErrorContext(ctx, "hotel service unavailable", "room_id", args.RoomID.String(), "error", err)
 		return Booking{}, ErrHotelService
 	}
 	if len(args.GuestIDs) > room.MaxGuests {
-		correlation.Logger(ctx).Warn("guest capacity exceeded", "room_id", args.RoomID.String(), "guest_count", len(args.GuestIDs), "max_guests", room.MaxGuests)
+		correlation.Logger(ctx).WarnContext(ctx, "guest capacity exceeded", "room_id", args.RoomID.String(), "guest_count", len(args.GuestIDs), "max_guests", room.MaxGuests)
 		return Booking{}, ErrGuestCapacityExceeded
 	}
 	missing, err := s.guestClient.MissingGuests(downstreamCtx, args.GuestIDs)
 	if err != nil {
-		correlation.Logger(ctx).Error("guest service unavailable", "error", err)
+		correlation.Logger(ctx).ErrorContext(ctx, "guest service unavailable", "error", err)
 		return Booking{}, ErrGuestService
 	}
 	if len(missing) > 0 {
@@ -97,10 +97,10 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 	total := TotalPriceCents(room.PricePerNightCents, daterange.Nights(checkIn, checkOut))
 	booking, err := s.repo.CreatePending(ctx, args.RoomID, checkIn, checkOut, total, args.GuestIDs, now)
 	if err != nil {
-		correlation.Logger(ctx).Error("create booking failed", "room_id", args.RoomID.String(), "error", err)
+		correlation.Logger(ctx).ErrorContext(ctx, "create booking failed", "room_id", args.RoomID.String(), "error", err)
 		return Booking{}, err
 	}
-	correlation.Logger(ctx).Info("booking created", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
+	correlation.Logger(ctx).InfoContext(ctx, "booking created", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
 	s.metrics.BookingsCreated.Add(ctx, 1)
 	s.metrics.BookingPriceCents.Record(ctx, int64(booking.TotalPriceCents))
 	return booking, nil
@@ -142,7 +142,7 @@ func (s *Service) Confirm(ctx context.Context, id uuid.UUID) (Booking, error) {
 	if err != nil {
 		return Booking{}, err
 	}
-	correlation.Logger(ctx).Info("booking confirmed", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
+	correlation.Logger(ctx).InfoContext(ctx, "booking confirmed", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
 	s.metrics.BookingsConfirmed.Add(ctx, 1)
 	return booking, nil
 }
@@ -152,7 +152,7 @@ func (s *Service) Cancel(ctx context.Context, id uuid.UUID) (Booking, error) {
 	if err != nil {
 		return Booking{}, err
 	}
-	correlation.Logger(ctx).Info("booking canceled", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
+	correlation.Logger(ctx).InfoContext(ctx, "booking canceled", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
 	return booking, nil
 }
 
@@ -161,7 +161,7 @@ func (s *Service) Complete(ctx context.Context, id uuid.UUID) (Booking, error) {
 	if err != nil {
 		return Booking{}, err
 	}
-	correlation.Logger(ctx).Info("booking completed", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
+	correlation.Logger(ctx).InfoContext(ctx, "booking completed", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
 	return booking, nil
 }
 

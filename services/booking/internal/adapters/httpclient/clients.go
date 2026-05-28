@@ -57,7 +57,7 @@ func (c *HTTPHotelClient) GetRoom(ctx context.Context, id uuid.UUID) (app.RoomDe
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			correlation.Logger(ctx).Warn("close hotel service response body", "error", err)
+			correlation.Logger(ctx).WarnContext(ctx, "close hotel service response body", "error", err)
 		}
 	}()
 	if resp.StatusCode == http.StatusNotFound {
@@ -91,7 +91,7 @@ func (c *HTTPGuestClient) MissingGuests(ctx context.Context, ids []uuid.UUID) ([
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			correlation.Logger(ctx).Warn("close guest service response body", "error", err)
+			correlation.Logger(ctx).WarnContext(ctx, "close guest service response body", "error", err)
 		}
 	}()
 	if resp.StatusCode != http.StatusOK {
@@ -139,7 +139,7 @@ func doWithRetry(ctx context.Context, client *http.Client, method, url string, b
 			retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
 			lastErr = fmt.Errorf("%s %s returned %d", method, url, resp.StatusCode)
 			if err := drainAndCloseResponseBody(ctx, resp.Body); err != nil {
-				correlation.Logger(ctx).Warn("drain and close downstream response body", "url", url, "error", err)
+				correlation.Logger(ctx).WarnContext(ctx, "drain and close downstream response body", "url", url, "error", err)
 			}
 		} else {
 			lastErr = err
@@ -149,7 +149,7 @@ func doWithRetry(ctx context.Context, client *http.Client, method, url string, b
 			break
 		}
 
-		correlation.Logger(ctx).Warn("downstream call failed, retrying", "url", url, "attempt", attempt, "error", lastErr)
+		correlation.Logger(ctx).WarnContext(ctx, "downstream call failed, retrying", "url", url, "attempt", attempt, "error", lastErr)
 
 		var wait time.Duration
 		if retryAfter > 0 {
@@ -205,7 +205,7 @@ func parseRetryAfter(v string) time.Duration {
 func drainAndCloseResponseBody(ctx context.Context, body io.ReadCloser) error {
 	if _, err := io.Copy(io.Discard, body); err != nil {
 		if closeErr := body.Close(); closeErr != nil {
-			correlation.Logger(ctx).Warn("close response body after drain failure", "error", closeErr)
+			correlation.Logger(ctx).WarnContext(ctx, "close response body after drain failure", "error", closeErr)
 		}
 		return err
 	}
