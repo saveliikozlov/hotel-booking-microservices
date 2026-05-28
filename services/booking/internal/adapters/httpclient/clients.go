@@ -15,6 +15,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 const maxBackoff = 2 * time.Second
@@ -30,11 +31,23 @@ type HTTPGuestClient struct {
 }
 
 func NewHTTPHotelClient(baseURL string) *HTTPHotelClient {
-	return &HTTPHotelClient{baseURL: strings.TrimRight(baseURL, "/"), client: &http.Client{Timeout: 5 * time.Second}}
+	return &HTTPHotelClient{
+		baseURL: strings.TrimRight(baseURL, "/"),
+		client: &http.Client{
+			Timeout:   5 * time.Second,
+			Transport: otelhttp.NewTransport(http.DefaultTransport),
+		},
+	}
 }
 
 func NewHTTPGuestClient(baseURL string) *HTTPGuestClient {
-	return &HTTPGuestClient{baseURL: strings.TrimRight(baseURL, "/"), client: &http.Client{Timeout: 5 * time.Second}}
+	return &HTTPGuestClient{
+		baseURL: strings.TrimRight(baseURL, "/"),
+		client: &http.Client{
+			Timeout:   5 * time.Second,
+			Transport: otelhttp.NewTransport(http.DefaultTransport),
+		},
+	}
 }
 
 func (c *HTTPHotelClient) GetRoom(ctx context.Context, id uuid.UUID) (app.RoomDetails, error) {

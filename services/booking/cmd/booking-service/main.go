@@ -24,15 +24,8 @@ import (
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
-	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/log/global"
-	"go.opentelemetry.io/otel/sdk/log"
-	"go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/resource"
-	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 // @title Booking Service API
@@ -75,6 +68,22 @@ func main() {
 		}
 	}()
 	otel.SetMeterProvider(mp)
+
+	tp, err := NewTracerProvider(ctx, cfg.OtelEndpoint)
+	if err != nil {
+		slog.Error("tracer provider", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := tp.Shutdown(ctx); err != nil {
+			slog.Error("tracer provider shutdown", "error", err)
+		}
+	}()
+	otel.SetTracerProvider(tp)
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	))
 
 	if err := db.Migrate(cfg.DatabaseURL); err != nil {
 		slog.Error("migration failed", "error", err)
@@ -130,54 +139,4 @@ func main() {
 		slog.Error("shutdown error", "error", err)
 	}
 	<-cleanupDone
-}
-
-func NewLoggerProvider(ctx context.Context, endpoint string) (*log.LoggerProvider, error) {
-	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		return nil, err
-	}
-
-	exporter, err := otlploggrpc.New(ctx, otlploggrpc.WithGRPCConn(conn))
-	if err != nil {
-		return nil, err
-	}
-
-	res := resource.NewWithAttributes(
-		semconv.SchemaURL,
-		semconv.ServiceName("booking-service"),
-		semconv.ServiceVersion("2.0.0"),
-	)
-
-	provider := log.NewLoggerProvider(
-		log.WithProcessor(log.NewBatchProcessor(exporter)),
-		log.WithResource(res),
-	)
-
-	return provider, nil
-}
-
-func NewMeterProvider(ctx context.Context, endpoint string) (*metric.MeterProvider, error) {
-	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		return nil, err
-	}
-
-	exporter, err := otlpmetricgrpc.New(ctx, otlpmetricgrpc.WithGRPCConn(conn))
-	if err != nil {
-		return nil, err
-	}
-
-	res := resource.NewWithAttributes(
-		semconv.SchemaURL,
-		semconv.ServiceName("booking-service"),
-		semconv.ServiceVersion("2.0.0"),
-	)
-
-	mp := metric.NewMeterProvider(
-		metric.WithReader(metric.NewPeriodicReader(exporter, metric.WithInterval(15*time.Second))),
-		metric.WithResource(res),
-	)
-
-	return mp, nil
 }
