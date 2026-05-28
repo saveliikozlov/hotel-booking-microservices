@@ -79,13 +79,16 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 		return Booking{}, ErrNotFound
 	}
 	if err != nil {
+		correlation.Logger(ctx).Error("hotel service unavailable", "room_id", args.RoomID.String(), "error", err)
 		return Booking{}, ErrHotelService
 	}
 	if len(args.GuestIDs) > room.MaxGuests {
+		correlation.Logger(ctx).Warn("guest capacity exceeded", "room_id", args.RoomID.String(), "guest_count", len(args.GuestIDs), "max_guests", room.MaxGuests)
 		return Booking{}, ErrGuestCapacityExceeded
 	}
 	missing, err := s.guestClient.MissingGuests(downstreamCtx, args.GuestIDs)
 	if err != nil {
+		correlation.Logger(ctx).Error("guest service unavailable", "error", err)
 		return Booking{}, ErrGuestService
 	}
 	if len(missing) > 0 {
@@ -94,6 +97,7 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 	total := TotalPriceCents(room.PricePerNightCents, daterange.Nights(checkIn, checkOut))
 	booking, err := s.repo.CreatePending(ctx, args.RoomID, checkIn, checkOut, total, args.GuestIDs, now)
 	if err != nil {
+		correlation.Logger(ctx).Error("create booking failed", "room_id", args.RoomID.String(), "error", err)
 		return Booking{}, err
 	}
 	correlation.Logger(ctx).Info("booking created", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
