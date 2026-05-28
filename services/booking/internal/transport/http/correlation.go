@@ -6,7 +6,9 @@ import (
 	"net/http"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type contextKey string
@@ -34,4 +36,18 @@ func LoggerFromContext(ctx context.Context) *slog.Logger {
 		return l
 	}
 	return slog.Default()
+}
+
+// SpanNameMiddleware renames active OTel span to "METHOD /route/template"
+// once chi has matched the route. So the Tempo shows human-readable
+// trace name like "POST api/bookings" instead of plain "booking-service".
+func SpanNameMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rctx := chi.RouteContext(r.Context()); rctx != nil {
+			if pattern := rctx.RoutePattern(); pattern != "" {
+				trace.SpanFromContext(r.Context()).SetName(r.Method + " " + pattern)
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
