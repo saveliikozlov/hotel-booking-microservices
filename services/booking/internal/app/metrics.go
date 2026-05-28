@@ -9,6 +9,7 @@ const MeterName = "booking-service"
 
 type Metrics struct {
 	BookingsCreated   metric.Int64Counter
+	BookingsConfirmed metric.Int64Counter
 	BookingPriceCents metric.Int64Histogram
 }
 
@@ -17,6 +18,13 @@ func NewMetrics() (Metrics, error) {
 
 	created, err := meter.Int64Counter("bookings_created_total",
 		metric.WithDescription("Total number of bookings successfully created"),
+	)
+	if err != nil {
+		return Metrics{}, err
+	}
+
+	confirmed, err := meter.Int64Counter("bookings_confirmed_total",
+		metric.WithDescription("Total number of bookings successfully confirmed"),
 	)
 	if err != nil {
 		return Metrics{}, err
@@ -32,6 +40,7 @@ func NewMetrics() (Metrics, error) {
 
 	return Metrics{
 		BookingsCreated:   created,
+		BookingsConfirmed: confirmed,
 		BookingPriceCents: price,
 	}, nil
 }

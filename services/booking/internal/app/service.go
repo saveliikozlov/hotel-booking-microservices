@@ -139,6 +139,7 @@ func (s *Service) Confirm(ctx context.Context, id uuid.UUID) (Booking, error) {
 		return Booking{}, err
 	}
 	correlation.Logger(ctx).Info("booking confirmed", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
+	s.metrics.BookingsConfirmed.Add(ctx, 1)
 	return booking, nil
 }
 
