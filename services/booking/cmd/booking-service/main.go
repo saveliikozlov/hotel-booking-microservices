@@ -160,8 +160,13 @@ func isTraceable(r *http.Request) bool {
 func RouteAttrMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(w, r)
-		if route := chi.RouteContext(r.Context()).RoutePattern(); route != "" {
-			trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("http.route", route))
+		route := chi.RouteContext(r.Context()).RoutePattern()
+		if route == "" {
+			return
+		}
+		trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("http.route", route))
+		if labeler, ok := otelhttp.LabelerFromContext(r.Context()); ok {
+			labeler.Add(attribute.String("http.route", route))
 		}
 	})
 }
