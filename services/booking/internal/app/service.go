@@ -47,13 +47,14 @@ type Service struct {
 	hotelClient HotelClient
 	guestClient GuestClient
 	clock       clock.Clock
+	metrics     Metrics
 }
 
-func NewService(repo Store, hotelClient HotelClient, guestClient GuestClient, clk clock.Clock) *Service {
+func NewService(repo Store, hotelClient HotelClient, guestClient GuestClient, clk clock.Clock, m Metrics) *Service {
 	if clk == nil {
 		clk = clock.System()
 	}
-	return &Service{repo: repo, hotelClient: hotelClient, guestClient: guestClient, clock: clk}
+	return &Service{repo: repo, hotelClient: hotelClient, guestClient: guestClient, clock: clk, metrics: m}
 }
 
 func (s *Service) List(ctx context.Context, page pagination.Page) ([]Booking, error) {
@@ -96,6 +97,8 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 		return Booking{}, err
 	}
 	correlation.Logger(ctx).Info("booking created", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
+	s.metrics.BookingsCreated.Add(ctx, 1)
+	s.metrics.BookingPriceCents.Record(ctx, int64(booking.TotalPriceCents))
 	return booking, nil
 }
 
