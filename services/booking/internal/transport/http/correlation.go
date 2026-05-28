@@ -40,16 +40,10 @@ func LoggerFromContext(ctx context.Context) *slog.Logger {
 	return slog.Default()
 }
 
-// SpanNameMiddleware renames active OTel span to "METHOD /route/template"
-// once chi has matched the route. So the Tempo shows human-readable
-// trace name like "POST api/bookings" instead of plain "booking-service".
-func SpanNameMiddleware(next http.Handler) http.Handler {
+// RouteAttrMiddleware sets http.route on the OTel span and metric labeler after
+// the chi router has resolved the matched route pattern.
+func RouteAttrMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if rctx := chi.RouteContext(r.Context()); rctx != nil {
-			if pattern := rctx.RoutePattern(); pattern != "" {
-				trace.SpanFromContext(r.Context()).SetName(r.Method + " " + pattern)
-			}
-		}
 		next.ServeHTTP(w, r)
 		route := chi.RouteContext(r.Context()).RoutePattern()
 		if route == "" {
@@ -59,5 +53,19 @@ func SpanNameMiddleware(next http.Handler) http.Handler {
 		if labeler, ok := otelhttp.LabelerFromContext(r.Context()); ok {
 			labeler.Add(attribute.String("http.route", route))
 		}
+	})
+}
+
+// SpanNameMiddleware renames the active OTel span to "METHOD /route/template"
+// after chi resolves the route, so Tempo shows human-readable
+// trace name like "POST api/bookings" instead of plain "booking-service".
+func SpanNameMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+		route := chi.RouteContext(r.Context()).RoutePattern()
+		if route == "" {
+			return
+		}
+		trace.SpanFromContext(r.Context()).SetName(r.Method + " " + route)
 	})
 }

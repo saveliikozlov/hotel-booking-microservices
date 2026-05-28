@@ -108,6 +108,7 @@ func main() {
 
 	router := chi.NewRouter()
 	router.Use(otelhttp.NewMiddleware("booking-service", otelhttp.WithFilter(isTraceable)))
+	router.Use(transport.RouteAttrMiddleware)
 	health.Register(router, pool)
 	swagger.Register(router)
 
