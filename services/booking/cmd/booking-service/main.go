@@ -26,10 +26,8 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // @title Booking Service API
@@ -110,7 +108,6 @@ func main() {
 
 	router := chi.NewRouter()
 	router.Use(otelhttp.NewMiddleware("booking-service", otelhttp.WithFilter(isTraceable)))
-	router.Use(RouteAttrMiddleware)
 	health.Register(router, pool)
 	swagger.Register(router)
 
@@ -155,18 +152,4 @@ func main() {
 func isTraceable(r *http.Request) bool {
 	p := r.URL.Path
 	return p != "/healthz" && p != "/readyz" && !strings.HasPrefix(p, "/swagger")
-}
-
-func RouteAttrMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r)
-		route := chi.RouteContext(r.Context()).RoutePattern()
-		if route == "" {
-			return
-		}
-		trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("http.route", route))
-		if labeler, ok := otelhttp.LabelerFromContext(r.Context()); ok {
-			labeler.Add(attribute.String("http.route", route))
-		}
-	})
 }
