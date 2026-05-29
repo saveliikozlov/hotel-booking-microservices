@@ -107,7 +107,7 @@ func main() {
 	defer pool.Close()
 
 	router := chi.NewRouter()
-	router.Use(otelhttp.NewMiddleware("booking-service", otelhttp.WithFilter(isTraceable)))
+	router.Use(bookingHTTPMiddleware())
 	router.Use(transport.RouteAttrMiddleware)
 	health.Register(router, pool)
 	swagger.Register(router)
@@ -153,4 +153,19 @@ func main() {
 func isTraceable(r *http.Request) bool {
 	p := r.URL.Path
 	return p != "/healthz" && p != "/readyz" && !strings.HasPrefix(p, "/swagger")
+}
+
+func bookingHTTPMiddleware(opts ...otelhttp.Option) func(http.Handler) http.Handler {
+	options := append([]otelhttp.Option{
+		otelhttp.WithFilter(isTraceable),
+		otelhttp.WithSpanNameFormatter(httpServerSpanName),
+	}, opts...)
+	return otelhttp.NewMiddleware("booking-service", options...)
+}
+
+func httpServerSpanName(operation string, r *http.Request) string {
+	if r.Pattern == "" || r.Pattern == "/*" {
+		return operation
+	}
+	return r.Method + " " + r.Pattern
 }

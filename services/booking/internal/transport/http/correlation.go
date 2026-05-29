@@ -49,6 +49,7 @@ func RouteAttrMiddleware(next http.Handler) http.Handler {
 		if route == "" {
 			return
 		}
+		r.Pattern = route
 		trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("http.route", route))
 		if labeler, ok := otelhttp.LabelerFromContext(r.Context()); ok {
 			labeler.Add(attribute.String("http.route", route))
