@@ -30,24 +30,39 @@ type HTTPGuestClient struct {
 	client  *http.Client
 }
 
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &correlationTransport{
+			base: otelhttp.NewTransport(http.DefaultTransport),
+		},
+	}
+}
+
 func NewHTTPHotelClient(baseURL string) *HTTPHotelClient {
 	return &HTTPHotelClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		client: &http.Client{
-			Timeout:   5 * time.Second,
-			Transport: otelhttp.NewTransport(http.DefaultTransport),
-		},
+		client:  newHTTPClient(),
 	}
 }
 
 func NewHTTPGuestClient(baseURL string) *HTTPGuestClient {
 	return &HTTPGuestClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		client: &http.Client{
-			Timeout:   5 * time.Second,
-			Transport: otelhttp.NewTransport(http.DefaultTransport),
-		},
+		client:  newHTTPClient(),
 	}
+}
+
+type correlationTransport struct {
+	base http.RoundTripper
+}
+
+func (t *correlationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if id := correlation.IDFromContext(req.Context()); id != "" {
+		req = req.Clone(req.Context())
+		req.Header.Set("X-Correlation-Id", id)
+	}
+	return t.base.RoundTrip(req)
 }
 
 func (c *HTTPHotelClient) GetRoom(ctx context.Context, id uuid.UUID) (app.RoomDetails, error) {
@@ -122,9 +137,6 @@ func doWithRetry(ctx context.Context, client *http.Client, method, url string, b
 		req, err := http.NewRequestWithContext(ctx, method, url, reqBody)
 		if err != nil {
 			return nil, err
-		}
-		if id := correlation.IDFromContext(ctx); id != "" {
-			req.Header.Set("X-Correlation-Id", id)
 		}
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
