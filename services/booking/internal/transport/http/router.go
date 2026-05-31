@@ -10,6 +10,8 @@ func RegisterRoutes(r chi.Router, handler *Handler) {
 	r.Route("/", func(r chi.Router) {
 		r.Use(middleware.StripSlashes)
 		r.Use(middleware.RequestID, middleware.RealIP, middleware.Logger, middleware.Recoverer)
+		r.Use(CorrelationIDMiddleware)
+		r.Use(SpanNameMiddleware)
 		r.NotFound(httpjson.NotFoundHandler)
 		r.MethodNotAllowed(httpjson.MethodNotAllowedHandler)
 		r.Get("/api/bookings", handler.list)

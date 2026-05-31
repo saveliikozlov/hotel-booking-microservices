@@ -7,12 +7,16 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	_ "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/docs/guest"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/app/metrics"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/observability"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/observability/correlation"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/transport/http"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/config"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/db"
@@ -20,6 +24,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/swagger"
 
 	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // @title Guest Service API
@@ -27,37 +32,56 @@ import (
 // @description Guest profile service.
 // @BasePath /
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	shutdownOtel, err := observability.Setup(ctx, "guest-service")
+	if err != nil {
+		slog.New(slog.NewJSONHandler(os.Stdout, nil)).Error("observability setup failed", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = shutdownOtel(shutdownCtx)
+	}()
 
 	cfg, err := config.LoadGuest()
 	if err != nil {
-		slog.Error("config error", "error", err)
+		slog.ErrorContext(ctx, "config error", "error", err)
 		os.Exit(1)
 	}
 
 	if err := db.Migrate(cfg.DatabaseURL); err != nil {
-		slog.Error("migration failed", "error", err)
+		slog.ErrorContext(ctx, "migration failed", "error", err)
 		os.Exit(1)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
 	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	pool, err := db.Connect(connectCtx, cfg.DatabaseURL)
+	pool, err := observability.ConnectPool(connectCtx, cfg.DatabaseURL)
 	if err != nil {
-		slog.Error("database connect", "error", err)
+		slog.ErrorContext(ctx, "database connect", "error", err)
 		os.Exit(1)
 	}
 	defer pool.Close()
 
+	guestMetrics, err := metrics.New(observability.MeterName)
+	if err != nil {
+		slog.ErrorContext(ctx, "metrics init", "error", err)
+		os.Exit(1)
+	}
+
 	router := chi.NewRouter()
+	router.Use(otelhttp.NewMiddleware("guest-service", otelhttp.WithFilter(isTraceable)))
+	router.Use(correlation.Middleware)
+	router.Use(observability.RouteAttrMiddleware)
+
 	health.Register(router, pool)
 	swagger.Register(router)
 
 	repo := postgres.NewRepository(pool)
-	service := app.NewService(repo)
+	service := app.NewService(repo, guestMetrics)
 	transport.RegisterRoutes(router, transport.NewHandler(service))
 
 	srv := &http.Server{
@@ -70,18 +94,23 @@ func main() {
 	}
 
 	go func() {
-		slog.Info("guest-service listening", "addr", cfg.Addr())
+		slog.InfoContext(ctx, "guest-service listening", "addr", cfg.Addr())
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("server error", "error", err)
+			slog.ErrorContext(ctx, "server error", "error", err)
 			os.Exit(1)
 		}
 	}()
 
 	<-ctx.Done()
-	slog.Info("guest-service shutting down")
+	slog.InfoContext(context.Background(), "guest-service shutting down")
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelShutdown()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		slog.Error("shutdown error", "error", err)
+		slog.ErrorContext(shutdownCtx, "shutdown error", "error", err)
 	}
+}
+
+func isTraceable(r *http.Request) bool {
+	p := r.URL.Path
+	return p != "/healthz" && p != "/readyz" && !strings.HasPrefix(p, "/swagger")
 }

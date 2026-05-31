@@ -10,6 +10,7 @@ type BookingConfig struct {
 	DatabaseURL     string
 	HotelServiceURL string
 	GuestServiceURL string
+	OtelEndpoint    string
 }
 
 type HotelConfig struct {
@@ -28,6 +29,7 @@ func LoadBooking() (BookingConfig, error) {
 		DatabaseURL:     os.Getenv("DATABASE_URL"),
 		HotelServiceURL: os.Getenv("HOTEL_SERVICE_URL"),
 		GuestServiceURL: os.Getenv("GUEST_SERVICE_URL"),
+		OtelEndpoint:    os.Getenv("OTEL_ENDPOINT"),
 	}
 	if cfg.DatabaseURL == "" {
 		return BookingConfig{}, fmt.Errorf("DATABASE_URL is required")
@@ -37,6 +39,9 @@ func LoadBooking() (BookingConfig, error) {
 	}
 	if cfg.GuestServiceURL == "" {
 		return BookingConfig{}, fmt.Errorf("GUEST_SERVICE_URL is required")
+	}
+	if cfg.OtelEndpoint == "" {
+		return BookingConfig{}, fmt.Errorf("OTEL_ENDPOINT is required")
 	}
 	return cfg, nil
 }

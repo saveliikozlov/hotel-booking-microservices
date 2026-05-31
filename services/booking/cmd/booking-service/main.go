@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,8 +21,13 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/db"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/swagger"
-
 	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/contrib/bridges/otelslog"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/contrib/instrumentation/runtime"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/log/global"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 // @title Booking Service API
@@ -29,7 +35,8 @@ import (
 // @description Booking workflow service.
 // @BasePath /
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
 	cfg, err := config.LoadBooking()
 	if err != nil {
@@ -37,13 +44,58 @@ func main() {
 		os.Exit(1)
 	}
 
+	lp, err := NewLoggerProvider(ctx, cfg.OtelEndpoint)
+	if err != nil {
+		slog.Error("otel logger provider", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := lp.Shutdown(ctx); err != nil {
+			slog.Error("logger provider shutdown", "error", err)
+		}
+	}()
+
+	global.SetLoggerProvider(lp)
+	handler := otelslog.NewHandler("booking-service")
+	slog.SetDefault(slog.New(handler))
+
+	mp, err := NewMeterProvider(ctx, cfg.OtelEndpoint)
+	if err != nil {
+		slog.Error("meter provider", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := mp.Shutdown(ctx); err != nil {
+			slog.Error("meter provider shutdown", "error", err)
+		}
+	}()
+	otel.SetMeterProvider(mp)
+
+	if err := runtime.Start(runtime.WithMinimumReadMemStatsInterval(15 * time.Second)); err != nil {
+		slog.Error("runtime instrumentation", "error", err)
+		os.Exit(1)
+	}
+
+	tp, err := NewTracerProvider(ctx, cfg.OtelEndpoint)
+	if err != nil {
+		slog.Error("tracer provider", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := tp.Shutdown(ctx); err != nil {
+			slog.Error("tracer provider shutdown", "error", err)
+		}
+	}()
+	otel.SetTracerProvider(tp)
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	))
+
 	if err := db.Migrate(cfg.DatabaseURL); err != nil {
 		slog.Error("migration failed", "error", err)
 		os.Exit(1)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -55,12 +107,20 @@ func main() {
 	defer pool.Close()
 
 	router := chi.NewRouter()
+	router.Use(bookingHTTPMiddleware())
+	router.Use(transport.RouteAttrMiddleware)
 	health.Register(router, pool)
 	swagger.Register(router)
 
+	metrics, err := app.NewMetrics()
+	if err != nil {
+		slog.Error("init metrics", "error", err)
+		os.Exit(1)
+	}
+
 	repo := postgres.NewRepository(pool)
 	cleanupDone := postgres.StartPendingCleanup(ctx, repo, time.Minute)
-	service := app.NewService(repo, httpclient.NewHTTPHotelClient(cfg.HotelServiceURL), httpclient.NewHTTPGuestClient(cfg.GuestServiceURL), clock.System())
+	service := app.NewService(repo, httpclient.NewHTTPHotelClient(cfg.HotelServiceURL), httpclient.NewHTTPGuestClient(cfg.GuestServiceURL), clock.System(), metrics)
 	transport.RegisterRoutes(router, transport.NewHandler(service))
 
 	srv := &http.Server{
@@ -88,4 +148,24 @@ func main() {
 		slog.Error("shutdown error", "error", err)
 	}
 	<-cleanupDone
+}
+
+func isTraceable(r *http.Request) bool {
+	p := r.URL.Path
+	return p != "/healthz" && p != "/readyz" && !strings.HasPrefix(p, "/swagger")
+}
+
+func bookingHTTPMiddleware(opts ...otelhttp.Option) func(http.Handler) http.Handler {
+	options := append([]otelhttp.Option{
+		otelhttp.WithFilter(isTraceable),
+		otelhttp.WithSpanNameFormatter(httpServerSpanName),
+	}, opts...)
+	return otelhttp.NewMiddleware("booking-service", options...)
+}
+
+func httpServerSpanName(operation string, r *http.Request) string {
+	if r.Pattern == "" || r.Pattern == "/*" {
+		return operation
+	}
+	return r.Method + " " + r.Pattern
 }

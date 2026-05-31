@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/clock"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
@@ -46,13 +47,14 @@ type Service struct {
 	hotelClient HotelClient
 	guestClient GuestClient
 	clock       clock.Clock
+	metrics     Metrics
 }
 
-func NewService(repo Store, hotelClient HotelClient, guestClient GuestClient, clk clock.Clock) *Service {
+func NewService(repo Store, hotelClient HotelClient, guestClient GuestClient, clk clock.Clock, m Metrics) *Service {
 	if clk == nil {
 		clk = clock.System()
 	}
-	return &Service{repo: repo, hotelClient: hotelClient, guestClient: guestClient, clock: clk}
+	return &Service{repo: repo, hotelClient: hotelClient, guestClient: guestClient, clock: clk, metrics: m}
 }
 
 func (s *Service) List(ctx context.Context, page pagination.Page) ([]Booking, error) {
@@ -77,20 +79,31 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 		return Booking{}, ErrNotFound
 	}
 	if err != nil {
+		correlation.Logger(ctx).ErrorContext(ctx, "hotel service unavailable", "room_id", args.RoomID.String(), "error", err)
 		return Booking{}, ErrHotelService
 	}
 	if len(args.GuestIDs) > room.MaxGuests {
+		correlation.Logger(ctx).WarnContext(ctx, "guest capacity exceeded", "room_id", args.RoomID.String(), "guest_count", len(args.GuestIDs), "max_guests", room.MaxGuests)
 		return Booking{}, ErrGuestCapacityExceeded
 	}
 	missing, err := s.guestClient.MissingGuests(downstreamCtx, args.GuestIDs)
 	if err != nil {
+		correlation.Logger(ctx).ErrorContext(ctx, "guest service unavailable", "error", err)
 		return Booking{}, ErrGuestService
 	}
 	if len(missing) > 0 {
 		return Booking{}, ErrGuestMissing
 	}
 	total := TotalPriceCents(room.PricePerNightCents, daterange.Nights(checkIn, checkOut))
-	return s.repo.CreatePending(ctx, args.RoomID, checkIn, checkOut, total, args.GuestIDs, now)
+	booking, err := s.repo.CreatePending(ctx, args.RoomID, checkIn, checkOut, total, args.GuestIDs, now)
+	if err != nil {
+		correlation.Logger(ctx).ErrorContext(ctx, "create booking failed", "room_id", args.RoomID.String(), "error", err)
+		return Booking{}, err
+	}
+	correlation.Logger(ctx).InfoContext(ctx, "booking created", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
+	s.metrics.BookingsCreated.Add(ctx, 1)
+	s.metrics.BookingPriceCents.Record(ctx, int64(booking.TotalPriceCents))
+	return booking, nil
 }
 
 // Availability checks whether a room has no active overlapping bookings for the
@@ -125,15 +138,31 @@ func (s *Service) Availability(ctx context.Context, args CheckAvailabilityArgs) 
 }
 
 func (s *Service) Confirm(ctx context.Context, id uuid.UUID) (Booking, error) {
-	return s.repo.Confirm(ctx, id, s.clock())
+	booking, err := s.repo.Confirm(ctx, id, s.clock())
+	if err != nil {
+		return Booking{}, err
+	}
+	correlation.Logger(ctx).InfoContext(ctx, "booking confirmed", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
+	s.metrics.BookingsConfirmed.Add(ctx, 1)
+	return booking, nil
 }
 
 func (s *Service) Cancel(ctx context.Context, id uuid.UUID) (Booking, error) {
-	return s.repo.Cancel(ctx, id, s.clock())
+	booking, err := s.repo.Cancel(ctx, id, s.clock())
+	if err != nil {
+		return Booking{}, err
+	}
+	correlation.Logger(ctx).InfoContext(ctx, "booking canceled", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
+	return booking, nil
 }
 
 func (s *Service) Complete(ctx context.Context, id uuid.UUID) (Booking, error) {
-	return s.repo.Complete(ctx, id)
+	booking, err := s.repo.Complete(ctx, id)
+	if err != nil {
+		return Booking{}, err
+	}
+	correlation.Logger(ctx).InfoContext(ctx, "booking completed", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
+	return booking, nil
 }
 
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {

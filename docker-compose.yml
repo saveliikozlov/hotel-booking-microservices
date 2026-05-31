@@ -44,11 +44,14 @@ services:
         condition: service_healthy
       guest-service:
         condition: service_healthy
+      otel-collector:
+        condition: service_started
     environment:
       PORT: "5002"
       DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
       HOTEL_SERVICE_URL: http://hotel-service:5001
       GUEST_SERVICE_URL: http://guest-service:5003
+      OTEL_ENDPOINT: otel-collector:4317
     ports:
       - "5002:5002"
     healthcheck:
@@ -74,6 +77,14 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.152.0
+    command: ["--config=/etc/otel-config.yaml"]
+    volumes:
+      - ./otel-config.yaml:/etc/otel-config.yaml
+    ports:
+      - "4317:4317"
 
 volumes:
   postgres_data:

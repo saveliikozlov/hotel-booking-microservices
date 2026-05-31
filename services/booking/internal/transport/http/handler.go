@@ -3,7 +3,6 @@ package httptransport
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
@@ -241,6 +240,6 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func internalError(w http.ResponseWriter, r *http.Request, msg string, err error) {
-	slog.Error(msg, "error", err, "method", r.Method, "path", r.URL.Path)
+	LoggerFromContext(r.Context()).ErrorContext(r.Context(), msg, "error", err, "method", r.Method, "path", r.URL.Path)
 	httpjson.WriteError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 }

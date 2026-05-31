@@ -110,6 +110,13 @@ jobs:
           echo "${{ secrets.KUBECONFIG_DATA }}" | base64 -d > /tmp/kubeconfig.yaml
           echo "KUBECONFIG=/tmp/kubeconfig.yaml" >> $GITHUB_ENV
 
+      - name: Upsert DB secret
+        run: |
+          kubectl create secret generic guest-db \
+            --namespace ${{ env.NAMESPACE }} \
+            --from-literal=database-url='${{ secrets.DB_CONNECTION_STRING }}' \
+            --dry-run=client -o yaml | kubectl apply -f -
+
       - name: Deploy with Helm
         run: |
           helm upgrade --install ${{ env.SERVICE }} ./helm/service \
@@ -117,8 +124,6 @@ jobs:
             --values services/guest/helm-values.yaml \
             --set image.repository=${{ needs.build.outputs.image }} \
             --set image.tag=${{ github.sha }} \
-            --set "env[1].name=DATABASE_URL" \
-            --set "env[1].value=${{ secrets.DB_CONNECTION_STRING }}" \
             --wait \
             --timeout 5m
 

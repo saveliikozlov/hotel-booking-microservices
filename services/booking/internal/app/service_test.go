@@ -22,7 +22,8 @@ func TestServiceCreateRejectsCapacityBeforeGuestLookups(t *testing.T) {
 	repo := &fakeBookingCreator{}
 	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 1}}
 	guests := &countingGuestClient{missing: nil}
-	svc := NewService(repo, hotel, guests, fixedClock)
+	m, _ := NewMetrics()
+	svc := NewService(repo, hotel, guests, fixedClock, m)
 
 	_, err := svc.Create(context.Background(), CreateBookingArgs{
 		RoomID:       roomID,
@@ -45,7 +46,8 @@ func TestServiceCreatePersistsPendingBooking(t *testing.T) {
 	repo := &fakeBookingCreator{}
 	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 2}}
 	guests := &countingGuestClient{missing: nil}
-	svc := NewService(repo, hotel, guests, fixedClock)
+	m, _ := NewMetrics()
+	svc := NewService(repo, hotel, guests, fixedClock, m)
 
 	created, err := svc.Create(context.Background(), CreateBookingArgs{
 		RoomID:       roomID,
@@ -70,7 +72,8 @@ func TestServiceAvailabilityReturnsNotFoundForUnknownRoom(t *testing.T) {
 	repo := &fakeBookingCreator{}
 	hotel := fakeHotelClient{err: ErrNotFound}
 	guests := &countingGuestClient{missing: nil}
-	svc := NewService(repo, hotel, guests, fixedClock)
+	m, _ := NewMetrics()
+	svc := NewService(repo, hotel, guests, fixedClock, m)
 
 	_, err := svc.Availability(context.Background(), CheckAvailabilityArgs{
 		RoomID:       roomID,
@@ -88,7 +91,8 @@ func TestServiceAvailabilityReturnsUnavailableForOverlap(t *testing.T) {
 	repo := &fakeBookingCreator{overlap: true}
 	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 2}}
 	guests := &countingGuestClient{missing: nil}
-	svc := NewService(repo, hotel, guests, fixedClock)
+	m, _ := NewMetrics()
+	svc := NewService(repo, hotel, guests, fixedClock, m)
 
 	result, err := svc.Availability(context.Background(), CheckAvailabilityArgs{
 		RoomID:       roomID,

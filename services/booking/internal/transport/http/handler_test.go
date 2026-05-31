@@ -19,7 +19,7 @@ import (
 var fixedNow = time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 
 func TestBookingUnknownRouteReturnsJSONNotFound(t *testing.T) {
-	router := NewRouter(app.NewService(&fakeStore{}, nil, nil, nil))
+	router := NewRouter(app.NewService(&fakeStore{}, nil, nil, nil, app.Metrics{}))
 	req := httptest.NewRequest(http.MethodGet, "/api/nonexistent", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -36,7 +36,7 @@ func TestBookingUnknownRouteReturnsJSONNotFound(t *testing.T) {
 
 func TestCreateRejectsMissingGuestsBeforeCallingDependencies(t *testing.T) {
 	fixedClk := clock.Clock(func() time.Time { return fixedNow })
-	router := NewRouter(app.NewService(&fakeStore{}, nil, nil, fixedClk))
+	router := NewRouter(app.NewService(&fakeStore{}, nil, nil, fixedClk, app.Metrics{}))
 
 	body := `{"roomId":"` + uuid.NewString() + `","guestIds":[],"checkInDate":"2099-06-01","checkOutDate":"2099-06-03"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))

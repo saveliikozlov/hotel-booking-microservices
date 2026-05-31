@@ -244,6 +244,6 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func internalError(w http.ResponseWriter, r *http.Request, msg string, err error) {
-	slog.Error(msg, "error", err, "method", r.Method, "path", r.URL.Path)
+	slog.ErrorContext(r.Context(), msg, "error", err, "method", r.Method, "path", r.URL.Path)
 	httpjson.WriteError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 }

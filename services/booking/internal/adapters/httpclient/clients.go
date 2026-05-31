@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -14,8 +13,9 @@ import (
 	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
-
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 const maxBackoff = 2 * time.Second
@@ -30,12 +30,39 @@ type HTTPGuestClient struct {
 	client  *http.Client
 }
 
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &correlationTransport{
+			base: otelhttp.NewTransport(http.DefaultTransport),
+		},
+	}
+}
+
 func NewHTTPHotelClient(baseURL string) *HTTPHotelClient {
-	return &HTTPHotelClient{baseURL: strings.TrimRight(baseURL, "/"), client: &http.Client{Timeout: 5 * time.Second}}
+	return &HTTPHotelClient{
+		baseURL: strings.TrimRight(baseURL, "/"),
+		client:  newHTTPClient(),
+	}
 }
 
 func NewHTTPGuestClient(baseURL string) *HTTPGuestClient {
-	return &HTTPGuestClient{baseURL: strings.TrimRight(baseURL, "/"), client: &http.Client{Timeout: 5 * time.Second}}
+	return &HTTPGuestClient{
+		baseURL: strings.TrimRight(baseURL, "/"),
+		client:  newHTTPClient(),
+	}
+}
+
+type correlationTransport struct {
+	base http.RoundTripper
+}
+
+func (t *correlationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if id := correlation.IDFromContext(req.Context()); id != "" {
+		req = req.Clone(req.Context())
+		req.Header.Set("X-Correlation-Id", id)
+	}
+	return t.base.RoundTrip(req)
 }
 
 func (c *HTTPHotelClient) GetRoom(ctx context.Context, id uuid.UUID) (app.RoomDetails, error) {
@@ -45,7 +72,7 @@ func (c *HTTPHotelClient) GetRoom(ctx context.Context, id uuid.UUID) (app.RoomDe
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			slog.Warn("close hotel service response body", "error", err)
+			correlation.Logger(ctx).WarnContext(ctx, "close hotel service response body", "error", err)
 		}
 	}()
 	if resp.StatusCode == http.StatusNotFound {
@@ -79,7 +106,7 @@ func (c *HTTPGuestClient) MissingGuests(ctx context.Context, ids []uuid.UUID) ([
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			slog.Warn("close guest service response body", "error", err)
+			correlation.Logger(ctx).WarnContext(ctx, "close guest service response body", "error", err)
 		}
 	}()
 	if resp.StatusCode != http.StatusOK {
@@ -123,8 +150,8 @@ func doWithRetry(ctx context.Context, client *http.Client, method, url string, b
 		if resp != nil {
 			retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
 			lastErr = fmt.Errorf("%s %s returned %d", method, url, resp.StatusCode)
-			if err := drainAndCloseResponseBody(resp.Body); err != nil {
-				slog.Warn("drain and close downstream response body", "url", url, "error", err)
+			if err := drainAndCloseResponseBody(ctx, resp.Body); err != nil {
+				correlation.Logger(ctx).WarnContext(ctx, "drain and close downstream response body", "url", url, "error", err)
 			}
 		} else {
 			lastErr = err
@@ -134,7 +161,7 @@ func doWithRetry(ctx context.Context, client *http.Client, method, url string, b
 			break
 		}
 
-		slog.Warn("downstream call failed, retrying", "url", url, "attempt", attempt, "error", lastErr)
+		correlation.Logger(ctx).WarnContext(ctx, "downstream call failed, retrying", "url", url, "attempt", attempt, "error", lastErr)
 
 		var wait time.Duration
 		if retryAfter > 0 {
@@ -187,10 +214,10 @@ func parseRetryAfter(v string) time.Duration {
 	return 0
 }
 
-func drainAndCloseResponseBody(body io.ReadCloser) error {
+func drainAndCloseResponseBody(ctx context.Context, body io.ReadCloser) error {
 	if _, err := io.Copy(io.Discard, body); err != nil {
 		if closeErr := body.Close(); closeErr != nil {
-			slog.Warn("close response body after drain failure", "error", closeErr)
+			correlation.Logger(ctx).WarnContext(ctx, "close response body after drain failure", "error", closeErr)
 		}
 		return err
 	}
