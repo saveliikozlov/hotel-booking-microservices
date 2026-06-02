@@ -16,6 +16,8 @@ ingress:
 env:
   - name: PORT
     value: "5001"
+  - name: MAINTENANCE_MODE
+    value: "false"
   - name: OTEL_EXPORTER_OTLP_ENDPOINT
     value: "http://otel-collector-opentelemetry-collector:4317"
   - name: OTEL_EXPORTER_OTLP_PROTOCOL

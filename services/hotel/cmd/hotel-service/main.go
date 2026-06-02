@@ -15,11 +15,12 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/app/metrics"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/maintenance"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/migrate"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/observability"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/observability/correlation"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/transport/http"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/config"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/db"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/swagger"
 
@@ -35,6 +36,21 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	if os.Getenv("RUN_MIGRATIONS_ONLY") == "true" {
+		logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+		databaseURL := os.Getenv("DATABASE_URL")
+		if databaseURL == "" {
+			logger.Error("DATABASE_URL is required")
+			os.Exit(1)
+		}
+		if err := migrate.Run(databaseURL); err != nil {
+			logger.Error("migration failed", "error", err)
+			os.Exit(1)
+		}
+		logger.Info("migrations applied")
+		return
+	}
+
 	shutdownOtel, err := observability.Setup(ctx, "hotel-service")
 	if err != nil {
 		slog.New(slog.NewJSONHandler(os.Stdout, nil)).Error("observability setup failed", "error", err)
@@ -49,11 +65,6 @@ func main() {
 	cfg, err := config.LoadHotel()
 	if err != nil {
 		slog.ErrorContext(ctx, "config error", "error", err)
-		os.Exit(1)
-	}
-
-	if err := db.Migrate(cfg.DatabaseURL); err != nil {
-		slog.ErrorContext(ctx, "migration failed", "error", err)
 		os.Exit(1)
 	}
 
@@ -76,6 +87,7 @@ func main() {
 	router.Use(otelhttp.NewMiddleware("hotel-service", otelhttp.WithFilter(isTraceable)))
 	router.Use(correlation.Middleware)
 	router.Use(observability.RouteAttrMiddleware)
+	router.Use(maintenance.Middleware)
 
 	health.Register(router, pool)
 	swagger.Register(router)
