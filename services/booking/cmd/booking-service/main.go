@@ -93,11 +93,6 @@ func main() {
 		propagation.Baggage{},
 	))
 
-	if err := db.Migrate(cfg.DatabaseURL); err != nil {
-		slog.Error("migration failed", "error", err)
-		os.Exit(1)
-	}
-
 	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	pool, err := db.Connect(connectCtx, cfg.DatabaseURL)

@@ -27,3 +27,8 @@ env:
     value: "http://guest-service"
   - name: OTEL_ENDPOINT
     value: "otel-collector-opentelemetry-collector.team-04.svc.cluster.local:4317"
+
+envFromSecrets:
+  - name: DATABASE_URL
+    secretName: booking-db
+    secretKey: database-url

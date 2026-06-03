@@ -20,7 +20,6 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/observability/correlation"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/transport/http"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/config"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/db"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/swagger"
 
@@ -50,11 +49,6 @@ func main() {
 	cfg, err := config.LoadGuest()
 	if err != nil {
 		slog.ErrorContext(ctx, "config error", "error", err)
-		os.Exit(1)
-	}
-
-	if err := db.Migrate(cfg.DatabaseURL); err != nil {
-		slog.ErrorContext(ctx, "migration failed", "error", err)
 		os.Exit(1)
 	}
 
