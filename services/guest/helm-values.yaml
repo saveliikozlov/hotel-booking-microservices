@@ -14,7 +14,7 @@ ingress:
   ingressClassName: nginx
 
 migrations:
-  enabled: false
+  enabled: true
 
 env:
   - name: PORT

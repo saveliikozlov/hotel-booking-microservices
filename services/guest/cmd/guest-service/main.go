@@ -16,6 +16,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/app/metrics"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/maintenance"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/migrate"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/observability"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/observability/correlation"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/transport/http"
@@ -34,6 +35,21 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	if os.Getenv("RUN_MIGRATIONS_ONLY") == "true" {
+		logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+		databaseURL := os.Getenv("DATABASE_URL")
+		if databaseURL == "" {
+			logger.Error("DATABASE_URL is required")
+			os.Exit(1)
+		}
+		if err := migrate.Run(databaseURL); err != nil {
+			logger.Error("migration failed", "error", err)
+			os.Exit(1)
+		}
+		logger.Info("migrations applied")
+		return
+	}
 
 	shutdownOtel, err := observability.Setup(ctx, "guest-service")
 	if err != nil {
