@@ -13,6 +13,9 @@ ingress:
   host: guest-team-04.34.116.253.250.nip.io
   ingressClassName: nginx
 
+migrations:
+  enabled: false
+
 env:
   - name: PORT
     value: "5003"
