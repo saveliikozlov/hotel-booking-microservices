@@ -15,6 +15,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/httpclient"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/maintenance"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/transport/http"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/clock"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/config"
@@ -109,6 +110,7 @@ func main() {
 	router := chi.NewRouter()
 	router.Use(bookingHTTPMiddleware())
 	router.Use(transport.RouteAttrMiddleware)
+	router.Use(maintenance.Middleware)
 	health.Register(router, pool)
 	swagger.Register(router)
 

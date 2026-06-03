@@ -16,6 +16,8 @@ ingress:
 env:
   - name: PORT
     value: "5002"
+  - name: MAINTENANCE_MODE
+    value: "false"
   - name: HOTEL_SERVICE_URL
     value: "http://hotel-service"
   - name: GUEST_SERVICE_URL

@@ -15,6 +15,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/app/metrics"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/maintenance"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/observability"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/observability/correlation"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/transport/http"
@@ -76,6 +77,7 @@ func main() {
 	router.Use(otelhttp.NewMiddleware("guest-service", otelhttp.WithFilter(isTraceable)))
 	router.Use(correlation.Middleware)
 	router.Use(observability.RouteAttrMiddleware)
+	router.Use(maintenance.Middleware)
 
 	health.Register(router, pool)
 	swagger.Register(router)
