@@ -138,21 +138,29 @@ jobs:
               ;;
           esac
 
-          # Retry handles a sibling pipeline legitimately holding the release
-          # lock; --atomic guarantees a failed attempt rolls back cleanly and
-          # never leaves the release pending for the next run.
+          # Retry ONLY a sibling pipeline holding the release lock ("another
+          # operation in progress"). Any other failure (e.g. a migrator hook
+          # error) is real - fail fast instead of looping. --atomic guarantees
+          # a failed attempt rolls back cleanly and never leaves it pending.
           for attempt in 1 2 3 4 5 6; do
-            if helm upgrade --install topology ./helm/topology \
+            if out=$(helm upgrade --install topology ./helm/topology \
               --namespace ${{ env.NAMESPACE }} \
               --set image.repository=${{ needs.build.outputs.topology_image }} \
               --set image.tag=${{ github.sha }} \
               --atomic \
               --wait \
-              --timeout 5m; then
+              --timeout 5m 2>&1); then
+              echo "$out"
               exit 0
             fi
 
-            echo "attempt $attempt failed (sibling likely holds the lock), backing off"
+            echo "$out"
+            if ! echo "$out" | grep -q "another operation"; then
+              echo "topology deploy failed for a non-lock reason, not retrying"
+              exit 1
+            fi
+
+            echo "attempt $attempt: sibling holds the lock, backing off"
             sleep $((attempt * 15))
           done
 

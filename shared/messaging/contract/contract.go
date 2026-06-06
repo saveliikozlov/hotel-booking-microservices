@@ -7,7 +7,7 @@ const (
 	Exchange           = "team-04.booking.events"
 	RoutingKey         = "booking.created"
 	Queue              = "team-04.notification.booking-created"
-	DeadLetterExchange = "team-04.notification.dlx"
+	DeadLetterExchange = "team-04.dlx"
 	DeadLetterQueue    = "team-04.notification.booking-created.dlq"
 	EventType          = "booking.created"
 	MaxRetries         = 3
