@@ -5,16 +5,20 @@ on:
     paths:
       - 'migrations/**'
       - 'services/hotel/**'
+      - 'services/topology-migrator/**'
       - 'shared/**'
+      - 'helm/topology/**'
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/deploy-hotel.yml'
   pull_request:
-    branches: [develop]
+    branches: [develop, asmt4]
     paths:
       - 'migrations/**'
       - 'services/hotel/**'
+      - 'services/topology-migrator/**'
       - 'shared/**'
+      - 'helm/topology/**'
       - 'go.mod'
       - 'go.sum'
       - 'docs/hotel/**'
@@ -68,9 +72,10 @@ jobs:
     name: Build & Push Image
     runs-on: ubuntu-latest
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/asmt4')
     outputs:
       image: ${{ steps.build-push.outputs.image }}
+      topology_image: ${{ steps.build-push.outputs.topology_image }}
 
     steps:
       - name: Checkout
@@ -94,7 +99,18 @@ jobs:
             .
           docker push $IMAGE:${{ github.sha }}
           docker push $IMAGE:latest
+
+          TOPOLOGY_IMAGE=${{ env.REGISTRY }}/${{ env.PROJECT }}/${{ env.REPO }}/${{ env.NAMESPACE }}/topology-migrator
+          docker build \
+            -f services/topology-migrator/Dockerfile \
+            -t $TOPOLOGY_IMAGE:${{ github.sha }} \
+            -t $TOPOLOGY_IMAGE:latest \
+            .
+          docker push $TOPOLOGY_IMAGE:${{ github.sha }}
+          docker push $TOPOLOGY_IMAGE:latest
+
           echo "image=$IMAGE" >> $GITHUB_OUTPUT
+          echo "topology_image=$TOPOLOGY_IMAGE" >> $GITHUB_OUTPUT
 
   deploy:
     name: Deploy to GKE
@@ -109,6 +125,15 @@ jobs:
         run: |
           echo "${{ secrets.KUBECONFIG_DATA }}" | base64 -d > /tmp/kubeconfig.yaml
           echo "KUBECONFIG=/tmp/kubeconfig.yaml" >> $GITHUB_ENV
+
+      - name: Deploy RabbitMQ topology
+        run: |
+          helm upgrade --install topology ./helm/topology \
+            --namespace ${{ env.NAMESPACE }} \
+            --set image.repository=${{ needs.build.outputs.topology_image }} \
+            --set image.tag=${{ github.sha }} \
+            --wait \
+            --timeout 2m
 
       - name: Deploy with Helm
         run: |

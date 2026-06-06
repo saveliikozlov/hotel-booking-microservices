@@ -6,6 +6,7 @@ image:
 rabbitmq:
   hostName: rabbitmq.messaging.svc.cluster.local
   port: "5672"
-  userName: admin
-  password: changeme
+  credentialsSecretName: rabbitmq-credentials
+  usernameKey: username
+  passwordKey: password
   virtualHost: /

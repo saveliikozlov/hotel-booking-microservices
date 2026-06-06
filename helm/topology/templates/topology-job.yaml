@@ -35,8 +35,14 @@ spec:
             - name: RABBITMQ_PORT
               value: {{ .Values.rabbitmq.port | quote }}
             - name: RABBITMQ_USER
-              value: {{ .Values.rabbitmq.userName | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.rabbitmq.credentialsSecretName | quote }}
+                  key: {{ .Values.rabbitmq.usernameKey | quote }}
             - name: RABBITMQ_PASSWORD
-              value: {{ .Values.rabbitmq.password | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.rabbitmq.credentialsSecretName | quote }}
+                  key: {{ .Values.rabbitmq.passwordKey | quote }}
             - name: RABBITMQ_VHOST
               value: {{ .Values.rabbitmq.virtualHost | quote }}
