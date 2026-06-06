@@ -128,17 +128,32 @@ jobs:
 
       - name: Deploy RabbitMQ topology
         run: |
-          for attempt in 1 2 3 4 5; do
+          # Recover a release left in a transient state by a previous run that
+          # was killed mid-operation.
+          status=$(helm status topology -n ${{ env.NAMESPACE }} -o json 2>/dev/null | jq -r '.info.status' || echo "")
+          case "$status" in
+            pending-*|uninstalling)
+              echo "Release stuck in '$status', recovering before upgrade"
+              helm rollback topology -n ${{ env.NAMESPACE }} || helm uninstall topology -n ${{ env.NAMESPACE }}
+              ;;
+          esac
+
+          # Retry handles a sibling pipeline legitimately holding the release
+          # lock; --atomic guarantees a failed attempt rolls back cleanly and
+          # never leaves the release pending for the next run.
+          for attempt in 1 2 3 4 5 6; do
             if helm upgrade --install topology ./helm/topology \
               --namespace ${{ env.NAMESPACE }} \
               --set image.repository=${{ needs.build.outputs.topology_image }} \
               --set image.tag=${{ github.sha }} \
+              --atomic \
               --wait \
-              --timeout 2m; then
+              --timeout 5m; then
               exit 0
             fi
 
-            sleep $((attempt * 10))
+            echo "attempt $attempt failed (sibling likely holds the lock), backing off"
+            sleep $((attempt * 15))
           done
 
           exit 1
