@@ -68,12 +68,16 @@ func TestLoadNotificationDefaults(t *testing.T) {
 		cfg.RabbitMQUser != "guest" || cfg.RabbitMQPassword != "guest" || cfg.RabbitMQVhost != "/" {
 		t.Errorf("rabbitmq defaults wrong: %+v", cfg)
 	}
+	if cfg.NotificationMaxRetries != 3 {
+		t.Errorf("NotificationMaxRetries = %d, want 3", cfg.NotificationMaxRetries)
+	}
 }
 
 func TestLoadNotificationReadsEnv(t *testing.T) {
 	t.Setenv("PORT", "5004")
 	t.Setenv("RABBITMQ_HOST", "rabbit.example")
 	t.Setenv("OTEL_ENDPOINT", "otel:4317")
+	t.Setenv("NOTIFICATION_MAX_RETRIES", "5")
 
 	cfg, err := config.LoadNotification()
 	if err != nil {
@@ -87,5 +91,17 @@ func TestLoadNotificationReadsEnv(t *testing.T) {
 	}
 	if cfg.OtelEndpoint != "otel:4317" {
 		t.Errorf("OtelEndpoint = %q, want otel:4317", cfg.OtelEndpoint)
+	}
+	if cfg.NotificationMaxRetries != 5 {
+		t.Errorf("NotificationMaxRetries = %d, want 5", cfg.NotificationMaxRetries)
+	}
+}
+
+func TestLoadNotificationRejectsInvalidMaxRetries(t *testing.T) {
+	t.Setenv("NOTIFICATION_MAX_RETRIES", "zero")
+
+	_, err := config.LoadNotification()
+	if err == nil {
+		t.Fatal("LoadNotification should reject non-numeric NOTIFICATION_MAX_RETRIES")
 	}
 }

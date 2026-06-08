@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 )
 
 type BookingConfig struct {
@@ -32,11 +33,12 @@ type NotificationConfig struct {
 	Port         string
 	OtelEndpoint string
 
-	RabbitMQHost     string
-	RabbitMQPort     string
-	RabbitMQUser     string
-	RabbitMQPassword string
-	RabbitMQVhost    string
+	RabbitMQHost           string
+	RabbitMQPort           string
+	RabbitMQUser           string
+	RabbitMQPassword       string
+	RabbitMQVhost          string
+	NotificationMaxRetries int
 }
 
 func LoadBooking() (BookingConfig, error) {
@@ -90,9 +92,14 @@ func LoadGuest() (GuestConfig, error) {
 }
 
 func LoadNotification() (NotificationConfig, error) {
+	maxRetries, err := positiveIntEnv("NOTIFICATION_MAX_RETRIES", 3)
+	if err != nil {
+		return NotificationConfig{}, err
+	}
 	return NotificationConfig{
-		Port:         getenv("PORT", "8080"),
-		OtelEndpoint: os.Getenv("OTEL_ENDPOINT"),
+		Port:                   getenv("PORT", "8080"),
+		OtelEndpoint:           os.Getenv("OTEL_ENDPOINT"),
+		NotificationMaxRetries: maxRetries,
 
 		RabbitMQHost:     getenv("RABBITMQ_HOST", "localhost"),
 		RabbitMQPort:     getenv("RABBITMQ_PORT", "5672"),
@@ -112,4 +119,19 @@ func getenv(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func positiveIntEnv(key string, fallback int) (int, error) {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a positive integer: %w", key, err)
+	}
+	if parsed < 1 {
+		return 0, fmt.Errorf("%s must be a positive integer", key)
+	}
+	return parsed, nil
 }
