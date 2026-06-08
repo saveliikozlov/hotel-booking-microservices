@@ -10,6 +10,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func RegisterLiveness(mux interface {
+	Get(pattern string, h http.HandlerFunc)
+}) {
+	mux.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		httpjson.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		httpjson.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	})
+}
+
 func Register(mux interface {
 	Get(pattern string, h http.HandlerFunc)
 }, pool *pgxpool.Pool) {
