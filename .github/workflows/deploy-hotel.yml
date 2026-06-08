@@ -156,12 +156,12 @@ jobs:
             fi
 
             echo "$out"
-            if ! echo "$out" | grep -q "another operation"; then
+            if ! echo "$out" | grep -Eq "another operation|already exists|cannot re-use a name"; then
               echo "topology deploy failed for a non-lock reason, not retrying"
               exit 1
             fi
 
-            echo "attempt $attempt: sibling holds the lock, backing off"
+            echo "attempt $attempt: sibling topology deploy raced, backing off"
             sleep $((attempt * 15))
           done
 
