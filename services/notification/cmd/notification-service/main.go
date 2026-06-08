@@ -7,14 +7,17 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
+	notificationrabbit "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/notification/internal/adapters/rabbitmq"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/notification/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/config"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 
 	"github.com/go-chi/chi/v5"
+	amqp "github.com/rabbitmq/amqp091-go"
 )
 
 func main() {
@@ -30,7 +33,26 @@ func main() {
 		os.Exit(1)
 	}
 
-	_ = app.NewHandler(logger)
+	rabbitURI, err := amqpURIFromConfig(cfg)
+	if err != nil {
+		logger.Error("rabbitmq config error", "error", err)
+		os.Exit(1)
+	}
+	rabbitConn, err := amqp.Dial(rabbitURI.String())
+	if err != nil {
+		logger.Error("rabbitmq connect", "error", err)
+		os.Exit(1)
+	}
+	defer func() { _ = rabbitConn.Close() }()
+
+	handler := app.NewHandler(logger)
+	consumer := notificationrabbit.NewConsumer(rabbitConn, handler, cfg.NotificationMaxRetries, logger)
+	go func() {
+		if err := consumer.Start(ctx); err != nil {
+			logger.Error("notification consumer error", "error", err)
+			os.Exit(1)
+		}
+	}()
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),
@@ -62,4 +84,19 @@ func newRouter() http.Handler {
 	r := chi.NewRouter()
 	health.RegisterLiveness(r)
 	return r
+}
+
+func amqpURIFromConfig(cfg config.NotificationConfig) (amqp.URI, error) {
+	rabbitPort, err := strconv.Atoi(cfg.RabbitMQPort)
+	if err != nil {
+		return amqp.URI{}, err
+	}
+	return amqp.URI{
+		Scheme:   "amqp",
+		Host:     cfg.RabbitMQHost,
+		Port:     rabbitPort,
+		Username: cfg.RabbitMQUser,
+		Password: cfg.RabbitMQPassword,
+		Vhost:    cfg.RabbitMQVhost,
+	}, nil
 }
