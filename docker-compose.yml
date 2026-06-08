@@ -15,6 +15,17 @@ services:
       timeout: 5s
       retries: 10
 
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   hotel-service:
     build:
       context: .
@@ -46,12 +57,19 @@ services:
         condition: service_healthy
       otel-collector:
         condition: service_started
+      rabbitmq:
+        condition: service_healthy
     environment:
       PORT: "5002"
       DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
       HOTEL_SERVICE_URL: http://hotel-service:5001
       GUEST_SERVICE_URL: http://guest-service:5003
       OTEL_ENDPOINT: otel-collector:4317
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: guest
+      RABBITMQ_PASSWORD: guest
+      RABBITMQ_VHOST: "/"
     ports:
       - "5002:5002"
     healthcheck:

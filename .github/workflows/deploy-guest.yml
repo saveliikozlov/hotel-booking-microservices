@@ -5,16 +5,20 @@ on:
     paths:
       - 'migrations/**'
       - 'services/guest/**'
+      - 'services/topology-migrator/**'
       - 'shared/**'
+      - 'helm/topology/**'
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/deploy-guest.yml'
   pull_request:
-    branches: [develop]
+    branches: [develop, asmt4]
     paths:
       - 'migrations/**'
       - 'services/guest/**'
+      - 'services/topology-migrator/**'
       - 'shared/**'
+      - 'helm/topology/**'
       - 'go.mod'
       - 'go.sum'
       - 'docs/guest/**'
@@ -68,9 +72,10 @@ jobs:
     name: Build & Push Image
     runs-on: ubuntu-latest
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/asmt4')
     outputs:
       image: ${{ steps.build-push.outputs.image }}
+      topology_image: ${{ steps.build-push.outputs.topology_image }}
 
     steps:
       - name: Checkout
@@ -94,12 +99,77 @@ jobs:
             .
           docker push $IMAGE:${{ github.sha }}
           docker push $IMAGE:latest
+
+          TOPOLOGY_IMAGE=${{ env.REGISTRY }}/${{ env.PROJECT }}/${{ env.REPO }}/${{ env.NAMESPACE }}/topology-migrator
+          docker build \
+            -f services/topology-migrator/Dockerfile \
+            -t $TOPOLOGY_IMAGE:${{ github.sha }} \
+            -t $TOPOLOGY_IMAGE:latest \
+            .
+          docker push $TOPOLOGY_IMAGE:${{ github.sha }}
+          docker push $TOPOLOGY_IMAGE:latest
+
           echo "image=$IMAGE" >> $GITHUB_OUTPUT
+          echo "topology_image=$TOPOLOGY_IMAGE" >> $GITHUB_OUTPUT
+
+  topology:
+    name: Deploy RabbitMQ topology
+    runs-on: ubuntu-latest
+    needs: build
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup kubectl
+        run: |
+          echo "${{ secrets.KUBECONFIG_DATA }}" | base64 -d > /tmp/kubeconfig.yaml
+          echo "KUBECONFIG=/tmp/kubeconfig.yaml" >> $GITHUB_ENV
+
+      - name: Deploy RabbitMQ topology
+        run: |
+          # Recover a release left in a transient state by a previous run that
+          # was killed mid-operation.
+          status=$(helm status topology -n ${{ env.NAMESPACE }} -o json 2>/dev/null | jq -r '.info.status' || echo "")
+          case "$status" in
+            pending-*|uninstalling)
+              echo "Release stuck in '$status', recovering before upgrade"
+              helm rollback topology -n ${{ env.NAMESPACE }} || helm uninstall topology -n ${{ env.NAMESPACE }}
+              ;;
+          esac
+
+          # Retry ONLY a sibling pipeline holding the release lock ("another
+          # operation in progress"). Any other failure (e.g. a migrator hook
+          # error) is real - fail fast instead of looping. --atomic guarantees
+          # a failed attempt rolls back cleanly and never leaves it pending.
+          for attempt in 1 2 3 4 5 6; do
+            if out=$(helm upgrade --install topology ./helm/topology \
+              --namespace ${{ env.NAMESPACE }} \
+              --set image.repository=${{ needs.build.outputs.topology_image }} \
+              --set image.tag=${{ github.sha }} \
+              --atomic \
+              --wait \
+              --timeout 5m 2>&1); then
+              echo "$out"
+              exit 0
+            fi
+
+            echo "$out"
+            if ! echo "$out" | grep -q "another operation"; then
+              echo "topology deploy failed for a non-lock reason, not retrying"
+              exit 1
+            fi
+
+            echo "attempt $attempt: sibling holds the lock, backing off"
+            sleep $((attempt * 15))
+          done
+
+          exit 1
 
   deploy:
     name: Deploy to GKE
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, topology]
 
     steps:
       - name: Checkout

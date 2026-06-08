@@ -2,17 +2,22 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type Repository struct {
@@ -150,6 +155,16 @@ func (r *Repository) CreatePending(ctx context.Context, roomID uuid.UUID, checkI
 		}
 		guestIDsCopy[i] = guestID
 	}
+	payload, err := bookingCreatedPayload(id, roomID, checkIn, checkOut, totalPriceCents, guestIDsCopy, now)
+	if err != nil {
+		return app.Booking{}, err
+	}
+	if _, err = tx.Exec(ctx, `
+		insert into outbox (id, event_type, payload, created_at, traceparent, correlation_id)
+		values ($1, $2, $3::jsonb, $4, $5, $6)`,
+		uuid.New(), contract.EventType, payload, now, traceparentFromContext(ctx), nullableString(correlation.IDFromContext(ctx))); err != nil {
+		return app.Booking{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return app.Booking{}, err
 	}
@@ -165,6 +180,39 @@ func (r *Repository) CreatePending(ctx context.Context, roomID uuid.UUID, checkI
 		GuestIDs:        guestIDsCopy,
 	}
 	return stored.Public(), nil
+}
+
+func bookingCreatedPayload(id, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, createdAt time.Time) ([]byte, error) {
+	guestTexts := make([]string, len(guestIDs))
+	for i, guestID := range guestIDs {
+		guestTexts[i] = guestID.String()
+	}
+	return json.Marshal(contract.BookingCreated{
+		BookingID:       id.String(),
+		RoomID:          roomID.String(),
+		GuestIDs:        guestTexts,
+		CheckInDate:     daterange.Format(checkIn),
+		CheckOutDate:    daterange.Format(checkOut),
+		Status:          string(app.StatusPending),
+		TotalPriceCents: totalPriceCents,
+		CreatedAt:       createdAt,
+	})
+}
+
+func traceparentFromContext(ctx context.Context) *string {
+	if !trace.SpanContextFromContext(ctx).IsValid() {
+		return nil
+	}
+	carrier := propagation.MapCarrier{}
+	propagation.TraceContext{}.Inject(ctx, carrier)
+	return nullableString(carrier.Get(contract.HeaderTraceparent))
+}
+
+func nullableString(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 // Confirm atomically confirms a pending non-expired booking.
