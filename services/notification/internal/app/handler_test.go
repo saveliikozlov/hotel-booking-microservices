@@ -10,9 +10,10 @@ import (
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/notification/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 )
 
-func TestHandlerHandleLogsEventAndReturnsNil(t *testing.T) {
+func TestHandlerHandleLogsConsumedEventWithCorrelationID(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
 	handler := app.NewHandler(logger)
@@ -23,10 +24,14 @@ func TestHandlerHandleLogsEventAndReturnsNil(t *testing.T) {
 		Status:    "Pending",
 		CreatedAt: time.Now(),
 	}
-	if err := handler.Handle(context.Background(), event); err != nil {
+	ctx := correlation.WithID(context.Background(), "corr-123")
+	if err := handler.Handle(ctx, event); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if !strings.Contains(buf.String(), "booking-1") {
-		t.Errorf("log output %q should mention the bookingId", buf.String())
+	logged := buf.String()
+	for _, want := range []string{"booking-1", "room-1", "Pending", "corr-123"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("log output %q should mention %q", logged, want)
+		}
 	}
 }

@@ -29,5 +29,7 @@ env:
     value: "changeme"
   - name: RABBITMQ_VHOST
     value: "/"
+  - name: NOTIFICATION_MAX_RETRIES
+    value: "3"
   - name: OTEL_ENDPOINT
     value: "otel-collector-opentelemetry-collector.team-04.svc.cluster.local:4317"

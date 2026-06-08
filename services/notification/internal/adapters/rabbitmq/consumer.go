@@ -1,0 +1,148 @@
+package rabbitmq
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
+
+	amqp "github.com/rabbitmq/amqp091-go"
+)
+
+type Handler interface {
+	Handle(context.Context, contract.BookingCreated) error
+}
+
+type HandlerFunc func(context.Context, contract.BookingCreated) error
+
+func (f HandlerFunc) Handle(ctx context.Context, event contract.BookingCreated) error {
+	return f(ctx, event)
+}
+
+type Consumer struct {
+	conn       *amqp.Connection
+	handler    Handler
+	maxRetries int
+	logger     *slog.Logger
+}
+
+func NewConsumer(conn *amqp.Connection, handler Handler, maxRetries int, logger *slog.Logger) *Consumer {
+	if maxRetries < 1 {
+		maxRetries = contract.MaxRetries
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Consumer{
+		conn:       conn,
+		handler:    handler,
+		maxRetries: maxRetries,
+		logger:     logger,
+	}
+}
+
+func (c *Consumer) Start(ctx context.Context) error {
+	ch, err := c.conn.Channel()
+	if err != nil {
+		return fmt.Errorf("open channel: %w", err)
+	}
+	defer func() { _ = ch.Close() }()
+
+	if err := ch.Qos(1, 0, false); err != nil {
+		return fmt.Errorf("set qos: %w", err)
+	}
+	deliveries, err := ch.Consume(contract.Queue, "", false, false, false, false, nil)
+	if err != nil {
+		return fmt.Errorf("consume %q: %w", contract.Queue, err)
+	}
+
+	c.logger.InfoContext(ctx, "notification consumer started", "queue", contract.Queue)
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case delivery, ok := <-deliveries:
+			if !ok {
+				return fmt.Errorf("delivery stream closed")
+			}
+			if err := c.processDelivery(ctx, delivery); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) error {
+	var lastErr error
+	deliveryCtx := withCorrelation(ctx, delivery)
+	for attempt := 1; attempt <= c.maxRetries; attempt++ {
+		event, err := decodeDelivery(delivery)
+		if err == nil {
+			err = c.handler.Handle(deliveryCtx, event)
+		}
+		if err == nil {
+			if ackErr := delivery.Ack(false); ackErr != nil {
+				return fmt.Errorf("ack delivery %d: %w", delivery.DeliveryTag, ackErr)
+			}
+			return nil
+		}
+		lastErr = err
+		c.logger.WarnContext(deliveryCtx, "notification message processing failed",
+			"queue", contract.Queue,
+			"attempt", attempt,
+			"maxRetries", c.maxRetries,
+			"error", err,
+		)
+	}
+
+	if nackErr := delivery.Nack(false, false); nackErr != nil {
+		return fmt.Errorf("nack delivery %d: %w", delivery.DeliveryTag, nackErr)
+	}
+	c.logger.ErrorContext(deliveryCtx, "notification message dead-lettered",
+		"queue", contract.Queue,
+		"error", lastErr,
+	)
+	return nil
+}
+
+func decodeDelivery(delivery amqp.Delivery) (contract.BookingCreated, error) {
+	eventType := headerString(delivery.Headers, contract.HeaderEventType)
+	if eventType != contract.EventType {
+		return contract.BookingCreated{}, fmt.Errorf("unexpected event_type %q", eventType)
+	}
+	var event contract.BookingCreated
+	if err := json.Unmarshal(delivery.Body, &event); err != nil {
+		return contract.BookingCreated{}, fmt.Errorf("decode booking event: %w", err)
+	}
+	return event, nil
+}
+
+func withCorrelation(ctx context.Context, delivery amqp.Delivery) context.Context {
+	id := headerString(delivery.Headers, contract.HeaderCorrelationID)
+	if id == "" {
+		id = delivery.CorrelationId
+	}
+	if id == "" {
+		return ctx
+	}
+	return correlation.WithID(ctx, id)
+}
+
+func headerString(headers amqp.Table, key string) string {
+	if headers == nil {
+		return ""
+	}
+	switch value := headers[key].(type) {
+	case string:
+		return value
+	case []byte:
+		return string(value)
+	case fmt.Stringer:
+		return value.String()
+	default:
+		return ""
+	}
+}
