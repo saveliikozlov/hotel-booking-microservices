@@ -12,23 +12,36 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type fakeOutboxPublisher struct {
-	mu      sync.Mutex
-	failIDs map[uuid.UUID]bool
+	mu       sync.Mutex
+	failIDs  map[uuid.UUID]bool
+	contexts map[uuid.UUID]context.Context
 }
 
-func (f *fakeOutboxPublisher) Publish(_ context.Context, msg app.OutboxMessage) error {
+func (f *fakeOutboxPublisher) Publish(ctx context.Context, msg app.OutboxMessage) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.contexts == nil {
+		f.contexts = map[uuid.UUID]context.Context{}
+	}
+	f.contexts[msg.ID] = ctx
 	if f.failIDs[msg.ID] {
 		return errors.New("simulated publish failure")
 	}
 	return nil
+}
+
+func (f *fakeOutboxPublisher) contextFor(id uuid.UUID) context.Context {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.contexts[id]
 }
 
 func insertOutbox(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id uuid.UUID, createdAt time.Time) {
@@ -37,6 +50,17 @@ func insertOutbox(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id uuid
 		insert into outbox (id, event_type, payload, created_at)
 		values ($1, $2, $3::jsonb, $4)`,
 		id, contract.EventType, []byte(`{"bookingId":"x"}`), createdAt)
+	if err != nil {
+		t.Fatalf("insert outbox %s: %v", id, err)
+	}
+}
+
+func insertOutboxWithTrace(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id uuid.UUID, createdAt time.Time, traceparent, correlationID string) {
+	t.Helper()
+	_, err := pool.Exec(ctx, `
+		insert into outbox (id, event_type, payload, created_at, traceparent, correlation_id)
+		values ($1, $2, $3::jsonb, $4, $5, $6)`,
+		id, contract.EventType, []byte(`{"bookingId":"x"}`), createdAt, traceparent, correlationID)
 	if err != nil {
 		t.Fatalf("insert outbox %s: %v", id, err)
 	}
@@ -103,5 +127,37 @@ func TestPublishPendingHonorsBatchSize(t *testing.T) {
 	}
 	if remaining != 1 {
 		t.Fatalf("unpublished rows = %d, want 1", remaining)
+	}
+}
+
+func TestPublishPendingRestoresTraceAndCorrelationContext(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	id := uuid.New()
+	traceparent := "00-01020304050607080910111213141516-2122232425262728-01"
+	correlationID := "corr-outbox-trace"
+	insertOutboxWithTrace(t, ctx, pool, id, time.Now().Add(-time.Minute), traceparent, correlationID)
+
+	pub := &fakeOutboxPublisher{}
+	published, failed, err := repo.PublishPending(ctx, pub, 10)
+	if err != nil {
+		t.Fatalf("PublishPending: %v", err)
+	}
+	if published != 1 || failed != 0 {
+		t.Fatalf("published=%d failed=%d, want 1/0", published, failed)
+	}
+
+	publishCtx := pub.contextFor(id)
+	if publishCtx == nil {
+		t.Fatal("publisher did not capture context")
+	}
+	if got := correlation.IDFromContext(publishCtx); got != correlationID {
+		t.Fatalf("correlation id = %q, want %q", got, correlationID)
+	}
+	wantTraceID := trace.TraceID{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16}
+	if got := trace.SpanContextFromContext(publishCtx).TraceID(); got != wantTraceID {
+		t.Fatalf("trace id = %s, want %s", got, wantTraceID)
 	}
 }

@@ -6,9 +6,11 @@ import (
 	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher, batchSize int) (published, failed int, err error) {
@@ -49,8 +51,9 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 
 	now := time.Now().UTC()
 	for _, m := range batch {
-		if publishErr := pub.Publish(ctx, m); publishErr != nil {
-			correlation.Logger(ctx).ErrorContext(ctx, "publish outbox message", "id", m.ID, "error", publishErr)
+		publishCtx := publishingContext(ctx, m)
+		if publishErr := pub.Publish(publishCtx, m); publishErr != nil {
+			correlation.Logger(publishCtx).ErrorContext(publishCtx, "publish outbox message", "id", m.ID, "error", publishErr)
 			if _, execErr := tx.Exec(ctx, `update outbox set retry_count = retry_count + 1 where id = $1`, m.ID); execErr != nil {
 				return published, failed, execErr
 			}
@@ -67,4 +70,16 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 		return published, failed, err
 	}
 	return published, failed, nil
+}
+
+func publishingContext(ctx context.Context, msg app.OutboxMessage) context.Context {
+	if msg.CorrelationID != nil {
+		ctx = correlation.WithID(ctx, *msg.CorrelationID)
+	}
+	if msg.Traceparent == nil {
+		return ctx
+	}
+	return propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{
+		contract.HeaderTraceparent: *msg.Traceparent,
+	})
 }
