@@ -202,15 +202,11 @@ Cross-service calls are synchronous HTTP:
 
 ## Database
 
-The shared schema is defined in [migrations/000001_init.up.sql](migrations/000001_init.up.sql).
+Each service owns its own database schema and migrations:
 
-Core tables:
-
-- `hotels`
-- `rooms`
-- `guests`
-- `bookings`
-- `booking_guests`
+- HotelService: [services/hotel/migrations](services/hotel/migrations)
+- GuestService: [services/guest/migrations](services/guest/migrations)
+- BookingService: [services/booking/migrations](services/booking/migrations)
 
 Prices are stored in cents as integers.
 
