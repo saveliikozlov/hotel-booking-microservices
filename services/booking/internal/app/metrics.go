@@ -13,11 +13,10 @@ import (
 const MeterName = "booking-service"
 
 type Metrics struct {
-	BookingsCreated         metric.Int64Counter
-	BookingsConfirmed       metric.Int64Counter
-	BookingPriceCents       metric.Int64Histogram
-	MessagesPublished       metric.Int64Counter
-	MessagesPublishFailures metric.Int64Counter
+	BookingsCreated   metric.Int64Counter
+	BookingsConfirmed metric.Int64Counter
+	BookingPriceCents metric.Int64Histogram
+	MessagesPublished metric.Int64Counter
 }
 
 func NewMetrics() (Metrics, error) {
@@ -46,34 +45,26 @@ func NewMetrics() (Metrics, error) {
 	}
 
 	published, err := meter.Int64Counter("messages_published_total",
-		metric.WithDescription("Total outbox messages successfully published to RabbitMQ"),
-	)
-	if err != nil {
-		return Metrics{}, err
-	}
-
-	publishFailures, err := meter.Int64Counter("messages_publish_failures_total",
-		metric.WithDescription("Total outbox publish attempts that failed"),
+		metric.WithDescription("Total outbox message publish attempts to RabbitMQ"),
 	)
 	if err != nil {
 		return Metrics{}, err
 	}
 
 	return Metrics{
-		BookingsCreated:         created,
-		BookingsConfirmed:       confirmed,
-		BookingPriceCents:       price,
-		MessagesPublished:       published,
-		MessagesPublishFailures: publishFailures,
+		BookingsCreated:   created,
+		BookingsConfirmed: confirmed,
+		BookingPriceCents: price,
+		MessagesPublished: published,
 	}, nil
 }
 
 func (m Metrics) AddPublished(ctx context.Context, n int64) {
-	m.MessagesPublished.Add(ctx, n, metric.WithAttributes(attribute.String("event_type", contract.EventType)))
+	m.MessagesPublished.Add(ctx, n, metric.WithAttributes(messagePublishAttrs("success")...))
 }
 
 func (m Metrics) AddFailed(ctx context.Context, n int64) {
-	m.MessagesPublishFailures.Add(ctx, n, metric.WithAttributes(attribute.String("event_type", contract.EventType)))
+	m.MessagesPublished.Add(ctx, n, metric.WithAttributes(messagePublishAttrs("failure")...))
 }
 
 func RegisterOutboxPendingGauge(meter metric.Meter, count func(context.Context) (int64, error)) error {
@@ -84,9 +75,21 @@ func RegisterOutboxPendingGauge(meter metric.Meter, count func(context.Context) 
 			if err != nil {
 				return err
 			}
-			observer.Observe(n)
+			observer.Observe(n, metric.WithAttributes(
+				attribute.String("team", "team-04"),
+				attribute.String("service", MeterName),
+			))
 			return nil
 		}),
 	)
 	return err
+}
+
+func messagePublishAttrs(status string) []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.String("team", "team-04"),
+		attribute.String("service", MeterName),
+		attribute.String("queue", contract.Queue),
+		attribute.String("status", status),
+	}
 }
