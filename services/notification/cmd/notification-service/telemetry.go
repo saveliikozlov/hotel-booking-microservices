@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/sdk/log"
+	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
@@ -26,8 +29,12 @@ func newResource() *resource.Resource {
 	)
 }
 
+func newGRPCConn(endpoint string) (*grpc.ClientConn, error) {
+	return grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
+}
+
 func NewTracerProvider(ctx context.Context, endpoint string) (*sdktrace.TracerProvider, error) {
-	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := newGRPCConn(endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +50,7 @@ func NewTracerProvider(ctx context.Context, endpoint string) (*sdktrace.TracerPr
 }
 
 func NewLoggerProvider(ctx context.Context, endpoint string) (*log.LoggerProvider, error) {
-	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := newGRPCConn(endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -54,5 +61,20 @@ func NewLoggerProvider(ctx context.Context, endpoint string) (*log.LoggerProvide
 	return log.NewLoggerProvider(
 		log.WithProcessor(log.NewBatchProcessor(exporter)),
 		log.WithResource(newResource()),
+	), nil
+}
+
+func NewMeterProvider(ctx context.Context, endpoint string) (*metric.MeterProvider, error) {
+	conn, err := newGRPCConn(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	exporter, err := otlpmetricgrpc.New(ctx, otlpmetricgrpc.WithGRPCConn(conn))
+	if err != nil {
+		return nil, err
+	}
+	return metric.NewMeterProvider(
+		metric.WithReader(metric.NewPeriodicReader(exporter, metric.WithInterval(15*time.Second))),
+		metric.WithResource(newResource()),
 	), nil
 }

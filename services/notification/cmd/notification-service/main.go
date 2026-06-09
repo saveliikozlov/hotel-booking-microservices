@@ -58,6 +58,20 @@ func main() {
 		logger = slog.New(otelslog.NewHandler(serviceName))
 		slog.SetDefault(logger)
 
+		mp, err := NewMeterProvider(ctx, cfg.OtelEndpoint)
+		if err != nil {
+			logger.Error("meter provider", "error", err)
+			os.Exit(1)
+		}
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := mp.Shutdown(shutdownCtx); err != nil {
+				logger.Error("meter provider shutdown", "error", err)
+			}
+		}()
+		otel.SetMeterProvider(mp)
+
 		tp, err := NewTracerProvider(ctx, cfg.OtelEndpoint)
 		if err != nil {
 			logger.Error("tracer provider", "error", err)
@@ -85,8 +99,14 @@ func main() {
 	}
 	defer func() { _ = rabbitConn.Close() }()
 
+	metrics, err := notificationrabbit.NewMetrics(otel.Meter(serviceName))
+	if err != nil {
+		logger.Error("notification metrics", "error", err)
+		os.Exit(1)
+	}
+
 	handler := app.NewHandler(logger)
-	consumer := notificationrabbit.NewConsumer(rabbitConn, handler, cfg.NotificationMaxRetries, logger)
+	consumer := notificationrabbit.NewConsumer(rabbitConn, handler, cfg.NotificationMaxRetries, logger, metrics)
 	go func() {
 		if err := consumer.Start(ctx); err != nil {
 			logger.Error("notification consumer error", "error", err)
