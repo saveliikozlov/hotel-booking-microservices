@@ -14,10 +14,19 @@ import (
 	"github.com/google/uuid"
 	amqp "github.com/rabbitmq/amqp091-go"
 	tcrabbitmq "github.com/testcontainers/testcontainers-go/modules/rabbitmq"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestPublisherDeliversConfirmedMessage(t *testing.T) {
 	ctx := context.Background()
+	traceID := trace.TraceID{0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa}
+	spanID := trace.SpanID{0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb}
+	ctx = trace.ContextWithSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    traceID,
+		SpanID:     spanID,
+		TraceFlags: trace.FlagsSampled,
+	}))
 
 	ctr, err := tcrabbitmq.Run(ctx, "rabbitmq:3.13-management-alpine")
 	if err != nil {
@@ -50,7 +59,6 @@ func TestPublisherDeliversConfirmedMessage(t *testing.T) {
 	}
 	_ = setupCh.Close()
 
-	tp := "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01"
 	cid := "corr-int"
 	body := []byte(`{"bookingId":"int-1"}`)
 	publisher := bookingrabbit.NewPublisher(conn)
@@ -58,7 +66,6 @@ func TestPublisherDeliversConfirmedMessage(t *testing.T) {
 		ID:            uuid.New(),
 		EventType:     contract.EventType,
 		Payload:       body,
-		Traceparent:   &tp,
 		CorrelationID: &cid,
 	}); err != nil {
 		t.Fatalf("Publish: %v", err)
@@ -77,8 +84,17 @@ func TestPublisherDeliversConfirmedMessage(t *testing.T) {
 	if got, _ := msg.Headers[contract.HeaderEventType].(string); got != contract.EventType {
 		t.Errorf("event_type header = %v, want %q", msg.Headers[contract.HeaderEventType], contract.EventType)
 	}
-	if got, _ := msg.Headers[contract.HeaderTraceparent].(string); got != tp {
-		t.Errorf("traceparent header = %v, want %q", msg.Headers[contract.HeaderTraceparent], tp)
+	traceparent, _ := msg.Headers[contract.HeaderTraceparent].(string)
+	if traceparent == "" {
+		t.Fatalf("traceparent header = %v, want non-empty", msg.Headers[contract.HeaderTraceparent])
+	}
+	carrier := propagation.MapCarrier{contract.HeaderTraceparent: traceparent}
+	deliveredSpanContext := trace.SpanContextFromContext(propagation.TraceContext{}.Extract(context.Background(), carrier))
+	if !deliveredSpanContext.IsValid() {
+		t.Fatalf("traceparent header %q did not extract to a valid span context", traceparent)
+	}
+	if got := deliveredSpanContext.TraceID(); got != traceID {
+		t.Errorf("traceparent trace id = %s, want %s", got, traceID)
 	}
 	if got, _ := msg.Headers[contract.HeaderCorrelationID].(string); got != cid {
 		t.Errorf("correlation_id header = %v, want %q", msg.Headers[contract.HeaderCorrelationID], cid)
