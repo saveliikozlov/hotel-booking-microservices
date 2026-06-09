@@ -136,6 +136,12 @@ func main() {
 	}
 
 	repo := postgres.NewRepository(pool)
+
+	if err := app.RegisterOutboxPendingGauge(otel.Meter(app.MeterName), repo.CountPending); err != nil {
+		slog.Error("register outbox pending gauge", "error", err)
+		os.Exit(1)
+	}
+
 	cleanupDone := postgres.StartPendingCleanup(ctx, repo, time.Minute)
 
 	rabbitPort, err := strconv.Atoi(cfg.RabbitMQPort)
@@ -159,7 +165,7 @@ func main() {
 	defer func() { _ = rabbitConn.Close() }()
 
 	outboxPublisher := rabbitmq.NewPublisher(rabbitConn)
-	outboxDone := outbox.StartPublisher(ctx, repo, outboxPublisher, 5*time.Second, 10)
+	outboxDone := outbox.StartPublisher(ctx, repo, outboxPublisher, metrics, 5*time.Second, 10)
 
 	service := app.NewService(repo, httpclient.NewHTTPHotelClient(cfg.HotelServiceURL), httpclient.NewHTTPGuestClient(cfg.GuestServiceURL), clock.System(), metrics)
 	transport.RegisterRoutes(router, transport.NewHandler(service))

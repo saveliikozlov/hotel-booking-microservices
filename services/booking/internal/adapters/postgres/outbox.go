@@ -80,6 +80,14 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 	return published, failed, nil
 }
 
+func (r *Repository) CountPending(ctx context.Context) (int64, error) {
+	var n int64
+	if err := r.db.QueryRow(ctx, `select count(*) from outbox where published_at is null`).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 func publishingContext(ctx context.Context, msg app.OutboxMessage) context.Context {
 	if msg.CorrelationID != nil {
 		ctx = correlation.WithID(ctx, *msg.CorrelationID)

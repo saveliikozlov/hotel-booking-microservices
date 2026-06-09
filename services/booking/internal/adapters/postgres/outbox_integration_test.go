@@ -130,6 +130,28 @@ func TestPublishPendingHonorsBatchSize(t *testing.T) {
 	}
 }
 
+func TestCountPendingCountsOnlyUnpublished(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	insertOutbox(t, ctx, pool, uuid.New(), time.Now().Add(-2*time.Minute))
+	insertOutbox(t, ctx, pool, uuid.New(), time.Now().Add(-1*time.Minute))
+	publishedID := uuid.New()
+	insertOutbox(t, ctx, pool, publishedID, time.Now().Add(-3*time.Minute))
+	if _, err := pool.Exec(ctx, `update outbox set published_at = now() where id = $1`, publishedID); err != nil {
+		t.Fatalf("mark published: %v", err)
+	}
+
+	n, err := repo.CountPending(ctx)
+	if err != nil {
+		t.Fatalf("CountPending: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("CountPending = %d, want 2", n)
+	}
+}
+
 func TestPublishPendingRestoresTraceAndCorrelationContext(t *testing.T) {
 	ctx := context.Background()
 	pool := postgresPool(t, ctx)
