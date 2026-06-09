@@ -11,6 +11,11 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 func TestProcessDeliveryAcksAfterSuccessfulProcessing(t *testing.T) {
@@ -149,4 +154,45 @@ func (r *recordingAcknowledger) Nack(tag uint64, multiple, requeue bool) error {
 
 func (r *recordingAcknowledger) Reject(uint64, bool) error {
 	return nil
+}
+
+func TestProcessDeliveryContinuesTraceFromHeaders(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() { otel.SetTracerProvider(noop.NewTracerProvider()) })
+
+	const traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+	consumer := NewConsumer(nil, HandlerFunc(func(context.Context, contract.BookingCreated) error {
+		return nil
+	}), 3, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	err := consumer.processDelivery(context.Background(), amqp.Delivery{
+		Acknowledger: &recordingAcknowledger{},
+		DeliveryTag:  7,
+		MessageId:    "msg-1",
+		Headers: amqp.Table{
+			contract.HeaderEventType:   contract.EventType,
+			contract.HeaderTraceparent: traceparent,
+		},
+		Body: []byte(`{"bookingId":"b","roomId":"r","status":"Pending","createdAt":"2026-06-04T12:32:32Z"}`),
+	})
+	if err != nil {
+		t.Fatalf("processDelivery: %v", err)
+	}
+
+	spans := recorder.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("recorded spans = %d, want 1", len(spans))
+	}
+	span := spans[0]
+	if span.SpanKind() != trace.SpanKindConsumer {
+		t.Errorf("span kind = %v, want Consumer", span.SpanKind())
+	}
+	if got := span.SpanContext().TraceID().String(); got != "0af7651916cd43dd8448eb211c80319c" {
+		t.Errorf("trace ID = %s, want continuation of publisher trace", got)
+	}
+	if got := span.Parent().SpanID().String(); got != "b7ad6b7169203331" {
+		t.Errorf("parent span ID = %s, want b7ad6b7169203331", got)
+	}
 }

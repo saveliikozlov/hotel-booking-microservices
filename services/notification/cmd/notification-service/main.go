@@ -18,6 +18,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 func main() {
@@ -31,6 +33,26 @@ func main() {
 	if err != nil {
 		logger.Error("config error", "error", err)
 		os.Exit(1)
+	}
+
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	))
+	if cfg.OtelEndpoint != "" {
+		tp, err := NewTracerProvider(ctx, cfg.OtelEndpoint)
+		if err != nil {
+			logger.Error("tracer provider", "error", err)
+			os.Exit(1)
+		}
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := tp.Shutdown(shutdownCtx); err != nil {
+				logger.Error("tracer provider shutdown", "error", err)
+			}
+		}()
+		otel.SetTracerProvider(tp)
 	}
 
 	rabbitURI, err := amqpURIFromConfig(cfg)

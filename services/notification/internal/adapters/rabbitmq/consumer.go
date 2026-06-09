@@ -10,7 +10,14 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
+
+const tracerName = "notification-service/rabbitmq"
 
 type Handler interface {
 	Handle(context.Context, contract.BookingCreated) error
@@ -76,8 +83,15 @@ func (c *Consumer) Start(ctx context.Context) error {
 }
 
 func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) error {
-	var lastErr error
 	deliveryCtx := withCorrelation(ctx, delivery)
+	deliveryCtx = propagation.TraceContext{}.Extract(deliveryCtx, headerCarrier(delivery.Headers))
+	deliveryCtx, span := otel.Tracer(tracerName).Start(deliveryCtx, "rabbitmq consume booking.created",
+		trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(consumeAttributes(delivery)...),
+	)
+	defer span.End()
+
+	var lastErr error
 	for attempt := 1; attempt <= c.maxRetries; attempt++ {
 		event, err := decodeDelivery(delivery)
 		if err == nil {
@@ -98,6 +112,8 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 		)
 	}
 
+	span.RecordError(lastErr)
+	span.SetStatus(codes.Error, lastErr.Error())
 	if nackErr := delivery.Nack(false, false); nackErr != nil {
 		return fmt.Errorf("nack delivery %d: %w", delivery.DeliveryTag, nackErr)
 	}
@@ -106,6 +122,38 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 		"error", lastErr,
 	)
 	return nil
+}
+
+func consumeAttributes(delivery amqp.Delivery) []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.String("messaging.system", "rabbitmq"),
+		attribute.String("messaging.destination.name", contract.Queue),
+		attribute.String("messaging.operation", "process"),
+		attribute.String("messaging.message.id", delivery.MessageId),
+	}
+}
+
+type headerCarrier amqp.Table
+
+func (c headerCarrier) Get(key string) string {
+	switch v := c[key].(type) {
+	case string:
+		return v
+	case []byte:
+		return string(v)
+	default:
+		return ""
+	}
+}
+
+func (c headerCarrier) Set(key, value string) { c[key] = value }
+
+func (c headerCarrier) Keys() []string {
+	keys := make([]string, 0, len(c))
+	for key := range c {
+		keys = append(keys, key)
+	}
+	return keys
 }
 
 func decodeDelivery(delivery amqp.Delivery) (contract.BookingCreated, error) {
