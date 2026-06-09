@@ -27,6 +27,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/swagger"
 	"github.com/go-chi/chi/v5"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -127,6 +128,7 @@ func main() {
 	router.Use(transport.RouteAttrMiddleware)
 	router.Use(maintenance.Middleware)
 	health.Register(router, pool)
+	registerMetricsRoute(router)
 	swagger.Register(router)
 
 	metrics, err := app.NewMetrics()
@@ -200,7 +202,11 @@ func main() {
 
 func isTraceable(r *http.Request) bool {
 	p := r.URL.Path
-	return p != "/healthz" && p != "/readyz" && !strings.HasPrefix(p, "/swagger")
+	return p != "/healthz" && p != "/readyz" && p != "/metrics" && !strings.HasPrefix(p, "/swagger")
+}
+
+func registerMetricsRoute(r chi.Router) {
+	r.Handle("/metrics", promhttp.Handler())
 }
 
 func bookingHTTPMiddleware(opts ...otelhttp.Option) func(http.Handler) http.Handler {
