@@ -28,6 +28,7 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 		select id, event_type, payload, traceparent, correlation_id
 		from outbox
 		where published_at is null
+		  and retry_count < 10
 		order by created_at, id
 		limit $1
 		for update skip locked`, batchSize)
