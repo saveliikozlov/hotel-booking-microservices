@@ -15,7 +15,7 @@ import (
 
 const (
 	serviceName    = "notification-service"
-	serviceVersion = "2.0.0"
+	serviceVersion = "4.0.0"
 )
 
 func newResource() *resource.Resource {
