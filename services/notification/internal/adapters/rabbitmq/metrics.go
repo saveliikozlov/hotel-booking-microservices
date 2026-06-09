@@ -11,13 +11,13 @@ import (
 )
 
 const (
-	ResultSuccess      = "success"
-	ResultDeadLettered = "dead_lettered"
+	StatusSuccess = "success"
+	StatusFailure = "failure"
 )
 
 type Recorder interface {
-	AddConsumed(ctx context.Context, n int64)
-	RecordProcessingDuration(ctx context.Context, duration time.Duration, result string)
+	AddConsumed(ctx context.Context, n int64, status string)
+	RecordProcessingDuration(ctx context.Context, duration time.Duration)
 	AddDeadLettered(ctx context.Context, n int64)
 }
 
@@ -31,7 +31,7 @@ type NoopRecorder struct{}
 
 func NewMetrics(meter metric.Meter) (Metrics, error) {
 	consumed, err := meter.Int64Counter("messages_consumed_total",
-		metric.WithDescription("Total RabbitMQ booking messages successfully consumed by notification-service"),
+		metric.WithDescription("Total RabbitMQ booking message consume attempts by notification-service"),
 	)
 	if err != nil {
 		return Metrics{}, err
@@ -59,27 +59,28 @@ func NewMetrics(meter metric.Meter) (Metrics, error) {
 	}, nil
 }
 
-func (m Metrics) AddConsumed(ctx context.Context, n int64) {
-	m.consumed.Add(ctx, n, metric.WithAttributes(eventTypeAttr()))
+func (m Metrics) AddConsumed(ctx context.Context, n int64, status string) {
+	m.consumed.Add(ctx, n, metric.WithAttributes(append(messageAttrs(), attribute.String("status", status))...))
 }
 
-func (m Metrics) RecordProcessingDuration(ctx context.Context, duration time.Duration, result string) {
-	m.processingDuration.Record(ctx, duration.Seconds(), metric.WithAttributes(
-		eventTypeAttr(),
-		attribute.String("result", result),
-	))
+func (m Metrics) RecordProcessingDuration(ctx context.Context, duration time.Duration) {
+	m.processingDuration.Record(ctx, duration.Seconds(), metric.WithAttributes(messageAttrs()...))
 }
 
 func (m Metrics) AddDeadLettered(ctx context.Context, n int64) {
-	m.deadLettered.Add(ctx, n, metric.WithAttributes(eventTypeAttr()))
+	m.deadLettered.Add(ctx, n, metric.WithAttributes(messageAttrs()...))
 }
 
-func (NoopRecorder) AddConsumed(context.Context, int64) {}
+func (NoopRecorder) AddConsumed(context.Context, int64, string) {}
 
-func (NoopRecorder) RecordProcessingDuration(context.Context, time.Duration, string) {}
+func (NoopRecorder) RecordProcessingDuration(context.Context, time.Duration) {}
 
 func (NoopRecorder) AddDeadLettered(context.Context, int64) {}
 
-func eventTypeAttr() attribute.KeyValue {
-	return attribute.String("event_type", contract.EventType)
+func messageAttrs() []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.String("team", "team-04"),
+		attribute.String("service", "notification-service"),
+		attribute.String("queue", contract.Queue),
+	}
 }

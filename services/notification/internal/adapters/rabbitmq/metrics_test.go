@@ -22,8 +22,9 @@ func TestMetricsRecordConsumerInstruments(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	metrics.AddConsumed(ctx, 2)
-	metrics.RecordProcessingDuration(ctx, 1500*time.Millisecond, ResultSuccess)
+	metrics.AddConsumed(ctx, 2, StatusSuccess)
+	metrics.AddConsumed(ctx, 1, StatusFailure)
+	metrics.RecordProcessingDuration(ctx, 1500*time.Millisecond)
 	metrics.AddDeadLettered(ctx, 1)
 
 	var rm metricdata.ResourceMetrics
@@ -32,14 +33,26 @@ func TestMetricsRecordConsumerInstruments(t *testing.T) {
 	}
 
 	assertInt64Sum(t, rm, "messages_consumed_total", 2, map[string]string{
-		"event_type": contract.EventType,
+		"team":    "team-04",
+		"service": "notification-service",
+		"queue":   contract.Queue,
+		"status":  StatusSuccess,
+	})
+	assertInt64Sum(t, rm, "messages_consumed_total", 1, map[string]string{
+		"team":    "team-04",
+		"service": "notification-service",
+		"queue":   contract.Queue,
+		"status":  StatusFailure,
 	})
 	assertFloat64Histogram(t, rm, "messages_processing_duration_seconds", 1, 1.5, map[string]string{
-		"event_type": contract.EventType,
-		"result":     ResultSuccess,
+		"team":    "team-04",
+		"service": "notification-service",
+		"queue":   contract.Queue,
 	})
 	assertInt64Sum(t, rm, "messages_dead_lettered_total", 1, map[string]string{
-		"event_type": contract.EventType,
+		"team":    "team-04",
+		"service": "notification-service",
+		"queue":   contract.Queue,
 	})
 }
 
@@ -50,11 +63,12 @@ func assertInt64Sum(t *testing.T, rm metricdata.ResourceMetrics, name string, va
 	if !ok || len(sum.DataPoints) == 0 {
 		t.Fatalf("%s is not an int64 sum with data points", name)
 	}
-	dp := sum.DataPoints[0]
-	if dp.Value != value {
-		t.Fatalf("%s = %d, want %d", name, dp.Value, value)
+	for _, dp := range sum.DataPoints {
+		if dp.Value == value && attributesMatch(dp.Attributes, attrs) {
+			return
+		}
 	}
-	assertAttributes(t, dp.Attributes, attrs)
+	t.Fatalf("%s value=%d attrs=%v not found", name, value, attrs)
 }
 
 func assertFloat64Histogram(t *testing.T, rm metricdata.ResourceMetrics, name string, count uint64, sum float64, attrs map[string]string) {
@@ -98,4 +112,24 @@ func assertAttributes(t *testing.T, attrs attribute.Set, want map[string]string)
 			t.Fatalf("attribute %q = %q, want %q", key, got.AsString(), value)
 		}
 	}
+	for _, forbidden := range []attribute.Key{"event_type", "result"} {
+		if _, ok := attrs.Value(forbidden); ok {
+			t.Fatalf("unexpected attribute %q found", forbidden)
+		}
+	}
+}
+
+func attributesMatch(attrs attribute.Set, want map[string]string) bool {
+	for key, value := range want {
+		got, ok := attrs.Value(attribute.Key(key))
+		if !ok || got.AsString() != value {
+			return false
+		}
+	}
+	for _, forbidden := range []attribute.Key{"event_type", "result"} {
+		if _, ok := attrs.Value(forbidden); ok {
+			return false
+		}
+	}
+	return true
 }

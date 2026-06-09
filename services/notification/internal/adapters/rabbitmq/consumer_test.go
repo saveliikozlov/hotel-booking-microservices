@@ -67,11 +67,14 @@ func TestProcessDeliveryAcksAfterSuccessfulProcessing(t *testing.T) {
 	if metrics.consumed != 1 {
 		t.Errorf("consumed metric = %d, want 1", metrics.consumed)
 	}
+	if metrics.consumedStatus != StatusSuccess {
+		t.Errorf("consumed status = %q, want %q", metrics.consumedStatus, StatusSuccess)
+	}
 	if metrics.deadLettered != 0 {
 		t.Errorf("dead-lettered metric = %d, want 0", metrics.deadLettered)
 	}
-	if got := metrics.durationResult(0); got != ResultSuccess {
-		t.Errorf("duration result = %q, want %q", got, ResultSuccess)
+	if len(metrics.durations) != 1 {
+		t.Errorf("duration count = %d, want 1", len(metrics.durations))
 	}
 }
 
@@ -110,14 +113,17 @@ func TestProcessDeliveryRetriesThenNacksWithoutRequeue(t *testing.T) {
 		t.Errorf("nack = tag %d multiple %t requeue %t, want tag 77 multiple false requeue false",
 			acks.nackTag, acks.nackMultiple, acks.nackRequeue)
 	}
-	if metrics.consumed != 0 {
-		t.Errorf("consumed metric = %d, want 0", metrics.consumed)
+	if metrics.consumed != 1 {
+		t.Errorf("consumed metric = %d, want 1", metrics.consumed)
+	}
+	if metrics.consumedStatus != StatusFailure {
+		t.Errorf("consumed status = %q, want %q", metrics.consumedStatus, StatusFailure)
 	}
 	if metrics.deadLettered != 1 {
 		t.Errorf("dead-lettered metric = %d, want 1", metrics.deadLettered)
 	}
-	if got := metrics.durationResult(0); got != ResultDeadLettered {
-		t.Errorf("duration result = %q, want %q", got, ResultDeadLettered)
+	if len(metrics.durations) != 1 {
+		t.Errorf("duration count = %d, want 1", len(metrics.durations))
 	}
 }
 
@@ -178,36 +184,23 @@ func (r *recordingAcknowledger) Reject(uint64, bool) error {
 }
 
 type recordingMetrics struct {
-	consumed     int64
-	deadLettered int64
-	durations    []recordedDuration
+	consumed       int64
+	consumedStatus string
+	deadLettered   int64
+	durations      []time.Duration
 }
 
-type recordedDuration struct {
-	duration time.Duration
-	result   string
+func (r *recordingMetrics) AddConsumed(_ context.Context, n int64, status string) {
+	r.consumed += n
+	r.consumedStatus = status
 }
 
-func (r *recordingMetrics) AddConsumed(context.Context, int64) {
-	r.consumed++
+func (r *recordingMetrics) RecordProcessingDuration(_ context.Context, duration time.Duration) {
+	r.durations = append(r.durations, duration)
 }
 
-func (r *recordingMetrics) RecordProcessingDuration(_ context.Context, duration time.Duration, result string) {
-	r.durations = append(r.durations, recordedDuration{
-		duration: duration,
-		result:   result,
-	})
-}
-
-func (r *recordingMetrics) AddDeadLettered(context.Context, int64) {
-	r.deadLettered++
-}
-
-func (r *recordingMetrics) durationResult(index int) string {
-	if len(r.durations) <= index {
-		return ""
-	}
-	return r.durations[index].result
+func (r *recordingMetrics) AddDeadLettered(_ context.Context, n int64) {
+	r.deadLettered += n
 }
 
 func TestProcessDeliveryContinuesTraceFromHeaders(t *testing.T) {

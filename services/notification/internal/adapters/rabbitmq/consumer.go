@@ -110,8 +110,8 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 			if ackErr := delivery.Ack(false); ackErr != nil {
 				return fmt.Errorf("ack delivery %d: %w", delivery.DeliveryTag, ackErr)
 			}
-			c.metrics.AddConsumed(deliveryCtx, 1)
-			c.metrics.RecordProcessingDuration(deliveryCtx, time.Since(startedAt), ResultSuccess)
+			c.metrics.AddConsumed(deliveryCtx, 1, StatusSuccess)
+			c.metrics.RecordProcessingDuration(deliveryCtx, time.Since(startedAt))
 			return nil
 		}
 		lastErr = err
@@ -128,8 +128,9 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 	if nackErr := delivery.Nack(false, false); nackErr != nil {
 		return fmt.Errorf("nack delivery %d: %w", delivery.DeliveryTag, nackErr)
 	}
+	c.metrics.AddConsumed(deliveryCtx, 1, StatusFailure)
+	c.metrics.RecordProcessingDuration(deliveryCtx, time.Since(startedAt))
 	c.metrics.AddDeadLettered(deliveryCtx, 1)
-	c.metrics.RecordProcessingDuration(deliveryCtx, time.Since(startedAt), ResultDeadLettered)
 	c.logger.ErrorContext(deliveryCtx, "notification message dead-lettered",
 		"queue", contract.Queue,
 		"error", lastErr,
