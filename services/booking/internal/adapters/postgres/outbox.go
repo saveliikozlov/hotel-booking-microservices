@@ -53,7 +53,11 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 	for _, m := range batch {
 		publishCtx := publishingContext(ctx, m)
 		if publishErr := pub.Publish(publishCtx, m); publishErr != nil {
-			correlation.Logger(publishCtx).ErrorContext(publishCtx, "publish outbox message", "id", m.ID, "error", publishErr)
+			correlation.Logger(publishCtx).ErrorContext(publishCtx, "publish outbox message",
+				"outbox_id", m.ID,
+				"event_type", m.EventType,
+				"error", publishErr,
+			)
 			if _, execErr := tx.Exec(ctx, `update outbox set retry_count = retry_count + 1 where id = $1`, m.ID); execErr != nil {
 				return published, failed, execErr
 			}
@@ -63,6 +67,10 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 		if _, execErr := tx.Exec(ctx, `update outbox set published_at = $2 where id = $1`, m.ID, now); execErr != nil {
 			return published, failed, execErr
 		}
+		correlation.Logger(publishCtx).InfoContext(publishCtx, "outbox message published",
+			"outbox_id", m.ID,
+			"event_type", m.EventType,
+		)
 		published++
 	}
 
