@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
+	"go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
@@ -37,5 +39,20 @@ func NewTracerProvider(ctx context.Context, endpoint string) (*sdktrace.TracerPr
 		sdktrace.WithBatcher(exporter),
 		sdktrace.WithResource(newResource()),
 		sdktrace.WithSampler(sdktrace.AlwaysSample()),
+	), nil
+}
+
+func NewLoggerProvider(ctx context.Context, endpoint string) (*log.LoggerProvider, error) {
+	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return nil, err
+	}
+	exporter, err := otlploggrpc.New(ctx, otlploggrpc.WithGRPCConn(conn))
+	if err != nil {
+		return nil, err
+	}
+	return log.NewLoggerProvider(
+		log.WithProcessor(log.NewBatchProcessor(exporter)),
+		log.WithResource(newResource()),
 	), nil
 }

@@ -18,7 +18,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/propagation"
 )
 
@@ -40,6 +42,22 @@ func main() {
 		propagation.Baggage{},
 	))
 	if cfg.OtelEndpoint != "" {
+		lp, err := NewLoggerProvider(ctx, cfg.OtelEndpoint)
+		if err != nil {
+			logger.Error("logger provider", "error", err)
+			os.Exit(1)
+		}
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := lp.Shutdown(shutdownCtx); err != nil {
+				logger.Error("logger provider shutdown", "error", err)
+			}
+		}()
+		global.SetLoggerProvider(lp)
+		logger = slog.New(otelslog.NewHandler(serviceName))
+		slog.SetDefault(logger)
+
 		tp, err := NewTracerProvider(ctx, cfg.OtelEndpoint)
 		if err != nil {
 			logger.Error("tracer provider", "error", err)
