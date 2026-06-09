@@ -218,7 +218,7 @@
             "type": "prometheus",
             "uid": "${prom}"
           },
-          "expr": "sum(rate(messages_publish_failures_total{k8s_namespace_name=\"$namespace\"}[$__rate_interval])) or vector(0)",
+          "expr": "sum(rate(messages_published_total{status=\"failure\",k8s_namespace_name=\"$namespace\"}[$__rate_interval])) or vector(0)",
           "legendFormat": "publish failures",
           "refId": "A"
         }
@@ -786,7 +786,7 @@
             "type": "prometheus",
             "uid": "${prom}"
           },
-          "expr": "(sum(rate(messages_publish_failures_total{k8s_namespace_name=\"$namespace\"}[$__rate_interval])) or vector(0)) + (sum(rate(messages_dead_lettered_total{k8s_namespace_name=\"$namespace\"}[$__rate_interval])) or vector(0))",
+          "expr": "(sum(rate(messages_published_total{status=\"failure\",k8s_namespace_name=\"$namespace\"}[$__rate_interval])) or vector(0)) + (sum(rate(messages_dead_lettered_total{k8s_namespace_name=\"$namespace\"}[$__rate_interval])) or vector(0))",
           "legendFormat": "errors",
           "refId": "A"
         }
