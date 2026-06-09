@@ -3,8 +3,10 @@ package rabbitmq
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
@@ -34,20 +36,26 @@ type Consumer struct {
 	handler    Handler
 	maxRetries int
 	logger     *slog.Logger
+	metrics    Recorder
 }
 
-func NewConsumer(conn *amqp.Connection, handler Handler, maxRetries int, logger *slog.Logger) *Consumer {
+func NewConsumer(conn *amqp.Connection, handler Handler, maxRetries int, logger *slog.Logger, recorders ...Recorder) *Consumer {
 	if maxRetries < 1 {
 		maxRetries = contract.MaxRetries
 	}
 	if logger == nil {
 		logger = slog.Default()
 	}
+	metrics := Recorder(NoopRecorder{})
+	if len(recorders) > 0 && recorders[0] != nil {
+		metrics = recorders[0]
+	}
 	return &Consumer{
 		conn:       conn,
 		handler:    handler,
 		maxRetries: maxRetries,
 		logger:     logger,
+		metrics:    metrics,
 	}
 }
 
@@ -83,6 +91,7 @@ func (c *Consumer) Start(ctx context.Context) error {
 }
 
 func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) error {
+	startedAt := time.Now()
 	deliveryCtx := withCorrelation(ctx, delivery)
 	deliveryCtx = propagation.TraceContext{}.Extract(deliveryCtx, headerCarrier(delivery.Headers))
 	deliveryCtx, span := otel.Tracer(tracerName).Start(deliveryCtx, "rabbitmq consume booking.created",
@@ -91,7 +100,7 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 	)
 	defer span.End()
 
-	var lastErr error
+	lastErr := errors.New("notification message processing failed before any retry attempt")
 	for attempt := 1; attempt <= c.maxRetries; attempt++ {
 		event, err := decodeDelivery(delivery)
 		if err == nil {
@@ -101,6 +110,8 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 			if ackErr := delivery.Ack(false); ackErr != nil {
 				return fmt.Errorf("ack delivery %d: %w", delivery.DeliveryTag, ackErr)
 			}
+			c.metrics.AddConsumed(deliveryCtx, 1)
+			c.metrics.RecordProcessingDuration(deliveryCtx, time.Since(startedAt), ResultSuccess)
 			return nil
 		}
 		lastErr = err
@@ -117,6 +128,8 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 	if nackErr := delivery.Nack(false, false); nackErr != nil {
 		return fmt.Errorf("nack delivery %d: %w", delivery.DeliveryTag, nackErr)
 	}
+	c.metrics.AddDeadLettered(deliveryCtx, 1)
+	c.metrics.RecordProcessingDuration(deliveryCtx, time.Since(startedAt), ResultDeadLettered)
 	c.logger.ErrorContext(deliveryCtx, "notification message dead-lettered",
 		"queue", contract.Queue,
 		"error", lastErr,

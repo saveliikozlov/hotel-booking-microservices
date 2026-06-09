@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
@@ -20,6 +21,7 @@ import (
 
 func TestProcessDeliveryAcksAfterSuccessfulProcessing(t *testing.T) {
 	acks := &recordingAcknowledger{}
+	metrics := &recordingMetrics{}
 	var handled int
 	consumer := NewConsumer(nil, HandlerFunc(func(ctx context.Context, event contract.BookingCreated) error {
 		handled++
@@ -30,7 +32,7 @@ func TestProcessDeliveryAcksAfterSuccessfulProcessing(t *testing.T) {
 			t.Errorf("correlation id = %q, want corr-123", got)
 		}
 		return nil
-	}), 3, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}), 3, slog.New(slog.NewTextHandler(io.Discard, nil)), metrics)
 
 	err := consumer.processDelivery(context.Background(), amqp.Delivery{
 		Acknowledger: acks,
@@ -62,15 +64,25 @@ func TestProcessDeliveryAcksAfterSuccessfulProcessing(t *testing.T) {
 	if acks.nackCalls != 0 {
 		t.Errorf("nack calls = %d, want 0", acks.nackCalls)
 	}
+	if metrics.consumed != 1 {
+		t.Errorf("consumed metric = %d, want 1", metrics.consumed)
+	}
+	if metrics.deadLettered != 0 {
+		t.Errorf("dead-lettered metric = %d, want 0", metrics.deadLettered)
+	}
+	if got := metrics.durationResult(0); got != ResultSuccess {
+		t.Errorf("duration result = %q, want %q", got, ResultSuccess)
+	}
 }
 
 func TestProcessDeliveryRetriesThenNacksWithoutRequeue(t *testing.T) {
 	acks := &recordingAcknowledger{}
+	metrics := &recordingMetrics{}
 	var handled int
 	consumer := NewConsumer(nil, HandlerFunc(func(context.Context, contract.BookingCreated) error {
 		handled++
 		return errors.New("temporary notification failure")
-	}), 3, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}), 3, slog.New(slog.NewTextHandler(io.Discard, nil)), metrics)
 
 	err := consumer.processDelivery(context.Background(), amqp.Delivery{
 		Acknowledger: acks,
@@ -97,6 +109,15 @@ func TestProcessDeliveryRetriesThenNacksWithoutRequeue(t *testing.T) {
 	if acks.nackTag != 77 || acks.nackMultiple || acks.nackRequeue {
 		t.Errorf("nack = tag %d multiple %t requeue %t, want tag 77 multiple false requeue false",
 			acks.nackTag, acks.nackMultiple, acks.nackRequeue)
+	}
+	if metrics.consumed != 0 {
+		t.Errorf("consumed metric = %d, want 0", metrics.consumed)
+	}
+	if metrics.deadLettered != 1 {
+		t.Errorf("dead-lettered metric = %d, want 1", metrics.deadLettered)
+	}
+	if got := metrics.durationResult(0); got != ResultDeadLettered {
+		t.Errorf("duration result = %q, want %q", got, ResultDeadLettered)
 	}
 }
 
@@ -154,6 +175,39 @@ func (r *recordingAcknowledger) Nack(tag uint64, multiple, requeue bool) error {
 
 func (r *recordingAcknowledger) Reject(uint64, bool) error {
 	return nil
+}
+
+type recordingMetrics struct {
+	consumed     int64
+	deadLettered int64
+	durations    []recordedDuration
+}
+
+type recordedDuration struct {
+	duration time.Duration
+	result   string
+}
+
+func (r *recordingMetrics) AddConsumed(context.Context, int64) {
+	r.consumed++
+}
+
+func (r *recordingMetrics) RecordProcessingDuration(_ context.Context, duration time.Duration, result string) {
+	r.durations = append(r.durations, recordedDuration{
+		duration: duration,
+		result:   result,
+	})
+}
+
+func (r *recordingMetrics) AddDeadLettered(context.Context, int64) {
+	r.deadLettered++
+}
+
+func (r *recordingMetrics) durationResult(index int) string {
+	if len(r.durations) <= index {
+		return ""
+	}
+	return r.durations[index].result
 }
 
 func TestProcessDeliveryContinuesTraceFromHeaders(t *testing.T) {
