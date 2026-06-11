@@ -2,6 +2,7 @@ package rabbitmq
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -48,6 +49,11 @@ func TestMetricsRecordConsumerInstruments(t *testing.T) {
 		"team":    "team-04",
 		"service": "notification-service",
 		"queue":   contract.Queue,
+	}, []float64{
+		0.0001, 0.00025, 0.0005,
+		0.001, 0.0025, 0.005,
+		0.01, 0.025, 0.05,
+		0.1, 0.25, 0.5, 1,
 	})
 	assertInt64Sum(t, rm, "messages_dead_lettered_total", 1, map[string]string{
 		"team":    "team-04",
@@ -71,7 +77,7 @@ func assertInt64Sum(t *testing.T, rm metricdata.ResourceMetrics, name string, va
 	t.Fatalf("%s value=%d attrs=%v not found", name, value, attrs)
 }
 
-func assertFloat64Histogram(t *testing.T, rm metricdata.ResourceMetrics, name string, count uint64, sum float64, attrs map[string]string) {
+func assertFloat64Histogram(t *testing.T, rm metricdata.ResourceMetrics, name string, count uint64, sum float64, attrs map[string]string, bounds []float64) {
 	t.Helper()
 	data := findMetric(t, rm, name)
 	histogram, ok := data.(metricdata.Histogram[float64])
@@ -84,6 +90,9 @@ func assertFloat64Histogram(t *testing.T, rm metricdata.ResourceMetrics, name st
 	}
 	if dp.Sum != sum {
 		t.Fatalf("%s sum = %f, want %f", name, dp.Sum, sum)
+	}
+	if !reflect.DeepEqual(dp.Bounds, bounds) {
+		t.Fatalf("%s bounds = %v, want %v", name, dp.Bounds, bounds)
 	}
 	assertAttributes(t, dp.Attributes, attrs)
 }
