@@ -122,7 +122,7 @@
             "type": "prometheus",
             "uid": "${prom}"
           },
-          "expr": "sum(rate(messages_published_total{k8s_namespace_name=\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum(rate(messages_published_total{status=\"success\",k8s_namespace_name=\"$namespace\"}[$__rate_interval]))",
           "legendFormat": "published",
           "refId": "A"
         }
@@ -681,7 +681,7 @@
             "type": "prometheus",
             "uid": "${prom}"
           },
-          "expr": "sum(rate(messages_published_total{k8s_namespace_name=\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum(rate(messages_published_total{status=\"success\",k8s_namespace_name=\"$namespace\"}[$__rate_interval]))",
           "legendFormat": "published",
           "refId": "A"
         },
