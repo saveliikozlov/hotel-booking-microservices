@@ -19,17 +19,6 @@ func TestNewRouterServesHealthz(t *testing.T) {
 	}
 }
 
-func TestNewRouterServesMetrics(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
-	rec := httptest.NewRecorder()
-
-	newRouter().ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Errorf("status = %d, want 200", rec.Code)
-	}
-}
-
 func TestAMQPURIFromConfig(t *testing.T) {
 	uri, err := amqpURIFromConfig(config.NotificationConfig{
 		RabbitMQHost:     "rabbit.example",

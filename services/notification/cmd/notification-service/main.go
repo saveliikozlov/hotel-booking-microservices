@@ -17,7 +17,6 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/otel"
@@ -144,7 +143,6 @@ func main() {
 func newRouter() http.Handler {
 	r := chi.NewRouter()
 	health.RegisterLiveness(r)
-	r.Handle("/metrics", promhttp.Handler())
 	return r
 }
 
