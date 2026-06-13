@@ -1,0 +1,74 @@
+name: Toggle Maintenance Mode
+
+on:
+  workflow_dispatch:
+    inputs:
+      booking:
+        description: booking-service
+        required: true
+        type: boolean
+        default: false
+      guest:
+        description: guest-service
+        required: true
+        type: boolean
+        default: false
+      hotel:
+        description: hotel-service
+        required: true
+        type: boolean
+        default: false
+      enabled:
+        description: Maintenance mode state
+        required: true
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+env:
+  NAMESPACE: team-04
+
+jobs:
+  toggle:
+    name: Set maintenance mode
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup kubectl
+        run: |
+          echo "${{ secrets.KUBECONFIG_DATA }}" | base64 -d > /tmp/kubeconfig.yaml
+          echo "KUBECONFIG=/tmp/kubeconfig.yaml" >> $GITHUB_ENV
+
+      - name: Toggle selected service
+        run: |
+          set -euo pipefail
+
+          SERVICES=""
+          if [ "${{ inputs.booking }}" = "true" ]; then
+            SERVICES="${SERVICES} booking-service"
+          fi
+          if [ "${{ inputs.guest }}" = "true" ]; then
+            SERVICES="${SERVICES} guest-service"
+          fi
+          if [ "${{ inputs.hotel }}" = "true" ]; then
+            SERVICES="${SERVICES} hotel-service"
+          fi
+
+          if [ -z "${SERVICES}" ]; then
+            echo "Select at least one service."
+            exit 1
+          fi
+
+          for SERVICE in $SERVICES; do
+            kubectl set env deployment/${SERVICE} \
+              -n ${{ env.NAMESPACE }} \
+              MAINTENANCE_MODE=${{ inputs.enabled }}
+            kubectl rollout status deployment/${SERVICE} \
+              -n ${{ env.NAMESPACE }} \
+              --timeout=5m
+            VALUE=$(kubectl get deployment/${SERVICE} \
+              -n ${{ env.NAMESPACE }} \
+              -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="MAINTENANCE_MODE")].value}')
+            echo "${SERVICE}: MAINTENANCE_MODE=${VALUE}"
+          done

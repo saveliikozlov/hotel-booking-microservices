@@ -13,12 +13,22 @@ ingress:
   host: booking-team-04.34.116.253.250.nip.io
   ingressClassName: nginx
 
+migrations:
+  enabled: true
+
 env:
   - name: PORT
     value: "5002"
+  - name: MAINTENANCE_MODE
+    value: "false"
   - name: HOTEL_SERVICE_URL
     value: "http://hotel-service"
   - name: GUEST_SERVICE_URL
     value: "http://guest-service"
   - name: OTEL_ENDPOINT
     value: "otel-collector-opentelemetry-collector.team-04.svc.cluster.local:4317"
+
+envFromSecrets:
+  - name: DATABASE_URL
+    secretName: booking-db
+    secretKey: database-url

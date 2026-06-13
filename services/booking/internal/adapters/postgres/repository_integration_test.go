@@ -11,8 +11,8 @@ import (
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/migrate"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/db"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -326,21 +326,6 @@ func TestRepositoryExpiresAtNotNullConstraint(t *testing.T) {
 	}
 }
 
-func TestRepositoryCreatePendingReturnsNotFoundForMissingRoom(t *testing.T) {
-	ctx := context.Background()
-	pool := postgresPool(t, ctx)
-	repo := postgres.NewRepository(pool)
-
-	missingRoomID := uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")
-	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
-	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
-
-	_, err := repo.CreatePending(ctx, missingRoomID, mustDate(t, "2099-11-01"), mustDate(t, "2099-11-03"), 1600000, []uuid.UUID{guestID}, now)
-	if !errors.Is(err, app.ErrNotFound) {
-		t.Fatalf("CreatePending missing room error = %v, want ErrNotFound", err)
-	}
-}
-
 func TestRepositoryCreatePendingSerializesOverlappingCreatesForSameRoom(t *testing.T) {
 	ctx := context.Background()
 	pool := postgresPool(t, ctx)
@@ -419,7 +404,7 @@ func postgresPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 		t.Fatalf("ping postgres: %v", err)
 	}
 
-	if err := db.Migrate(connString); err != nil {
+	if err := migrate.Run(connString); err != nil {
 		t.Fatalf("apply migration: %v", err)
 	}
 	return pool

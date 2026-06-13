@@ -15,6 +15,8 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/httpclient"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/maintenance"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/migrate"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/transport/http"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/clock"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/config"
@@ -37,6 +39,21 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	if os.Getenv("RUN_MIGRATIONS_ONLY") == "true" {
+		logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+		databaseURL := os.Getenv("DATABASE_URL")
+		if databaseURL == "" {
+			logger.Error("DATABASE_URL is required")
+			os.Exit(1)
+		}
+		if err := migrate.Run(databaseURL); err != nil {
+			logger.Error("migration failed", "error", err)
+			os.Exit(1)
+		}
+		logger.Info("migrations applied")
+		return
+	}
 
 	cfg, err := config.LoadBooking()
 	if err != nil {
@@ -92,11 +109,6 @@ func main() {
 		propagation.Baggage{},
 	))
 
-	if err := db.Migrate(cfg.DatabaseURL); err != nil {
-		slog.Error("migration failed", "error", err)
-		os.Exit(1)
-	}
-
 	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	pool, err := db.Connect(connectCtx, cfg.DatabaseURL)
@@ -109,6 +121,7 @@ func main() {
 	router := chi.NewRouter()
 	router.Use(bookingHTTPMiddleware())
 	router.Use(transport.RouteAttrMiddleware)
+	router.Use(maintenance.Middleware)
 	health.Register(router, pool)
 	swagger.Register(router)
 

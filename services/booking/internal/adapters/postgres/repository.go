@@ -111,12 +111,9 @@ func (r *Repository) CreatePending(ctx context.Context, roomID uuid.UUID, checkI
 	}()
 
 	// Serialize concurrent CreatePending calls for the same room so the
-	// overlap check + insert cannot race. Lock is released at txn end.
-	var lockedRoomID uuid.UUID
-	if err = tx.QueryRow(ctx, `select id from rooms where id=$1 for update`, roomID).Scan(&lockedRoomID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return app.Booking{}, app.ErrNotFound
-		}
+	// overlap check + insert cannot race. Rooms are owned by hotel-service,
+	// so booking-service uses a transaction-scoped advisory lock.
+	if _, err = tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, roomID.String()); err != nil {
 		return app.Booking{}, err
 	}
 

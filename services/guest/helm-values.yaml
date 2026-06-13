@@ -13,9 +13,14 @@ ingress:
   host: guest-team-04.34.116.253.250.nip.io
   ingressClassName: nginx
 
+migrations:
+  enabled: true
+
 env:
   - name: PORT
     value: "5003"
+  - name: MAINTENANCE_MODE
+    value: "false"
   - name: OTEL_EXPORTER_OTLP_ENDPOINT
     value: "http://otel-collector-opentelemetry-collector:4317"
   - name: OTEL_EXPORTER_OTLP_PROTOCOL
