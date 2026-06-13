@@ -9,7 +9,7 @@ import (
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/app"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/db"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/migrate"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
@@ -22,7 +22,24 @@ func TestRepositoryDuplicateRoomNumberReturnsDuplicate(t *testing.T) {
 	pool := postgresPool(t, ctx)
 	repo := postgres.NewRepository(pool)
 
-	room, err := app.NewRoom(uuid.Nil, uuid.MustParse("11111111-1111-1111-1111-111111111111"), "101", "Single", 600000, 1)
+	hotelID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	hotel, err := app.NewHotel(hotelID, "Grand Kyiv Hotel", "Khreshchatyk Street 1", "Kyiv", 5, "Central hotel")
+	if err != nil {
+		t.Fatalf("NewHotel: %v", err)
+	}
+	if _, err := repo.CreateHotel(ctx, hotel); err != nil {
+		t.Fatalf("CreateHotel: %v", err)
+	}
+
+	existingRoom, err := app.NewRoom(uuid.Nil, hotelID, "101", "Single", 600000, 1)
+	if err != nil {
+		t.Fatalf("NewRoom existing: %v", err)
+	}
+	if _, err := repo.CreateRoom(ctx, existingRoom); err != nil {
+		t.Fatalf("CreateRoom existing: %v", err)
+	}
+
+	room, err := app.NewRoom(uuid.Nil, hotelID, "101", "Single", 600000, 1)
 	if err != nil {
 		t.Fatalf("NewRoom: %v", err)
 	}
@@ -66,7 +83,7 @@ func postgresPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 		t.Fatalf("ping postgres: %v", err)
 	}
 
-	if err := db.Migrate(connString); err != nil {
+	if err := migrate.Run(connString); err != nil {
 		t.Fatalf("apply migration: %v", err)
 	}
 	return pool

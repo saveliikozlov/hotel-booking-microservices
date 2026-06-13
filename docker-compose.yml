@@ -1,5 +1,21 @@
 services:
-  postgres:
+  hotel-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: hotel
+      POSTGRES_PASSWORD: hotel
+      POSTGRES_DB: hotel
+    ports:
+      - "5431:5432"
+    volumes:
+      - hotel_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hotel -d hotel"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  booking-postgres:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: booking
@@ -8,73 +24,37 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - booking_postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U booking -d booking"]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  hotel-service:
-    build:
-      context: .
-      dockerfile: services/hotel/Dockerfile
-    depends_on:
-      postgres:
-        condition: service_healthy
+  guest-postgres:
+    image: postgres:17-alpine
     environment:
-      PORT: "5001"
-      DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
+      POSTGRES_USER: guest
+      POSTGRES_PASSWORD: guest
+      POSTGRES_DB: guest
     ports:
-      - "5001:5001"
+      - "5433:5432"
+    volumes:
+      - guest_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:5001/readyz >/dev/null"]
+      test: ["CMD-SHELL", "pg_isready -U guest -d guest"]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  booking-service:
-    build:
-      context: .
-      dockerfile: services/booking/Dockerfile
-    depends_on:
-      postgres:
-        condition: service_healthy
-      hotel-service:
-        condition: service_healthy
-      guest-service:
-        condition: service_healthy
-      otel-collector:
-        condition: service_started
-    environment:
-      PORT: "5002"
-      DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
-      HOTEL_SERVICE_URL: http://hotel-service:5001
-      GUEST_SERVICE_URL: http://guest-service:5003
-      OTEL_ENDPOINT: otel-collector:4317
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
     ports:
-      - "5002:5002"
+      - "5672:5672"
+      - "15672:15672"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:5002/readyz >/dev/null"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  guest-service:
-    build:
-      context: .
-      dockerfile: services/guest/Dockerfile
-    depends_on:
-      postgres:
-        condition: service_healthy
-    environment:
-      PORT: "5003"
-      DATABASE_URL: postgres://booking:booking@postgres:5432/booking?sslmode=disable
-    ports:
-      - "5003:5003"
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:5003/readyz >/dev/null"]
-      interval: 5s
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
       timeout: 5s
       retries: 10
 
@@ -86,5 +66,169 @@ services:
     ports:
       - "4317:4317"
 
+  hotel-migrate:
+    build:
+      context: .
+      dockerfile: services/hotel/Dockerfile
+    depends_on:
+      hotel-postgres:
+        condition: service_healthy
+    environment:
+      RUN_MIGRATIONS_ONLY: "true"
+      DATABASE_URL: postgres://hotel:hotel@hotel-postgres:5432/hotel?sslmode=disable
+    restart: "no"
+
+  booking-migrate:
+    build:
+      context: .
+      dockerfile: services/booking/Dockerfile
+    depends_on:
+      booking-postgres:
+        condition: service_healthy
+    environment:
+      RUN_MIGRATIONS_ONLY: "true"
+      DATABASE_URL: postgres://booking:booking@booking-postgres:5432/booking?sslmode=disable
+    restart: "no"
+
+  guest-migrate:
+    build:
+      context: .
+      dockerfile: services/guest/Dockerfile
+    depends_on:
+      guest-postgres:
+        condition: service_healthy
+    environment:
+      RUN_MIGRATIONS_ONLY: "true"
+      DATABASE_URL: postgres://guest:guest@guest-postgres:5432/guest?sslmode=disable
+    restart: "no"
+
+  topology-migrator:
+    build:
+      context: .
+      dockerfile: services/topology-migrator/Dockerfile
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: guest
+      RABBITMQ_PASSWORD: guest
+      RABBITMQ_VHOST: "/"
+    restart: "no"
+
+  hotel-service:
+    build:
+      context: .
+      dockerfile: services/hotel/Dockerfile
+    depends_on:
+      hotel-migrate:
+        condition: service_completed_successfully
+      otel-collector:
+        condition: service_started
+    environment:
+      PORT: "5001"
+      MAINTENANCE_MODE: "false"
+      DATABASE_URL: postgres://hotel:hotel@hotel-postgres:5432/hotel?sslmode=disable
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+      OTEL_SERVICE_NAME: hotel-service
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=local,service.version=dev
+    ports:
+      - "5001:5001"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5001/readyz >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  guest-service:
+    build:
+      context: .
+      dockerfile: services/guest/Dockerfile
+    depends_on:
+      guest-migrate:
+        condition: service_completed_successfully
+      otel-collector:
+        condition: service_started
+    environment:
+      PORT: "5003"
+      MAINTENANCE_MODE: "false"
+      DATABASE_URL: postgres://guest:guest@guest-postgres:5432/guest?sslmode=disable
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+      OTEL_SERVICE_NAME: guest-service
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=local,service.version=dev
+    ports:
+      - "5003:5003"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5003/readyz >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  booking-service:
+    build:
+      context: .
+      dockerfile: services/booking/Dockerfile
+    depends_on:
+      booking-migrate:
+        condition: service_completed_successfully
+      topology-migrator:
+        condition: service_completed_successfully
+      hotel-service:
+        condition: service_healthy
+      guest-service:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+    environment:
+      PORT: "5002"
+      MAINTENANCE_MODE: "false"
+      DATABASE_URL: postgres://booking:booking@booking-postgres:5432/booking?sslmode=disable
+      HOTEL_SERVICE_URL: http://hotel-service:5001
+      GUEST_SERVICE_URL: http://guest-service:5003
+      OTEL_ENDPOINT: otel-collector:4317
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: guest
+      RABBITMQ_PASSWORD: guest
+      RABBITMQ_VHOST: "/"
+    ports:
+      - "5002:5002"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5002/readyz >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: services/notification/Dockerfile
+    depends_on:
+      topology-migrator:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      PORT: "5004"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: guest
+      RABBITMQ_PASSWORD: guest
+      RABBITMQ_VHOST: "/"
+      NOTIFICATION_MAX_RETRIES: "3"
+      OTEL_ENDPOINT: otel-collector:4317
+    ports:
+      - "5004:5004"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5004/readyz >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
-  postgres_data:
+  hotel_postgres_data:
+  booking_postgres_data:
+  guest_postgres_data:

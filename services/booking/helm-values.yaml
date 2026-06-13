@@ -27,6 +27,16 @@ env:
     value: "http://guest-service"
   - name: OTEL_ENDPOINT
     value: "otel-collector-opentelemetry-collector.team-04.svc.cluster.local:4317"
+  - name: RABBITMQ_HOST
+    value: "rabbitmq.messaging.svc.cluster.local"
+  - name: RABBITMQ_PORT
+    value: "5672"
+  - name: RABBITMQ_USER
+    value: "admin"
+  - name: RABBITMQ_PASSWORD
+    value: "changeme"
+  - name: RABBITMQ_VHOST
+    value: "/"
 
 envFromSecrets:
   - name: DATABASE_URL

@@ -1,0 +1,35 @@
+replicaCount: 1
+
+image:
+  pullPolicy: Always
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 5004
+
+ingress:
+  enabled: true
+  host: notification-team-04.34.116.253.250.nip.io
+  ingressClassName: nginx
+
+migrations:
+  enabled: false
+
+env:
+  - name: PORT
+    value: "5004"
+  - name: RABBITMQ_HOST
+    value: "rabbitmq.messaging.svc.cluster.local"
+  - name: RABBITMQ_PORT
+    value: "5672"
+  - name: RABBITMQ_USER
+    value: "admin"
+  - name: RABBITMQ_PASSWORD
+    value: "changeme"
+  - name: RABBITMQ_VHOST
+    value: "/"
+  - name: NOTIFICATION_MAX_RETRIES
+    value: "3"
+  - name: OTEL_ENDPOINT
+    value: "otel-collector-opentelemetry-collector.team-04.svc.cluster.local:4317"

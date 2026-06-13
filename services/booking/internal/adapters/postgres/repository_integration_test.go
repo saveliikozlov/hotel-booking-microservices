@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -12,6 +13,8 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/migrate"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 	"github.com/google/uuid"
@@ -19,6 +22,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestRepositoryAvailabilityWithRealPostgres(t *testing.T) {
@@ -186,6 +191,118 @@ func TestRepositoryCreatePendingReturnsAllFields(t *testing.T) {
 	}
 	if len(b.GuestIDs) != 2 {
 		t.Fatalf("len(GuestIDs) = %d, want 2", len(b.GuestIDs))
+	}
+}
+
+func TestRepositoryCreatePendingWritesOutboxEventInSameTransaction(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+	guest1 := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	guest2 := uuid.MustParse("44444444-4444-4444-4444-444444444444")
+	checkIn := mustDate(t, "2099-01-10")
+	checkOut := mustDate(t, "2099-01-13")
+	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+	correlationID := "corr-booking-created"
+	traceID := trace.TraceID{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16}
+	spanID := trace.SpanID{0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28}
+	spanContext := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    traceID,
+		SpanID:     spanID,
+		TraceFlags: trace.FlagsSampled,
+	})
+	ctx = trace.ContextWithSpanContext(correlation.WithID(ctx, correlationID), spanContext)
+
+	created, err := repo.CreatePending(ctx, roomID, checkIn, checkOut, 4800000, []uuid.UUID{guest1, guest2}, now)
+	if err != nil {
+		t.Fatalf("CreatePending: %v", err)
+	}
+
+	var eventType string
+	var payloadRaw []byte
+	var publishedAt *time.Time
+	var retryCount int
+	var traceparent *string
+	var storedCorrelationID *string
+	err = pool.QueryRow(ctx, `
+		select event_type, payload, published_at, retry_count, traceparent, correlation_id
+		from outbox
+		where payload->>'bookingId' = $1`, created.ID.String()).
+		Scan(&eventType, &payloadRaw, &publishedAt, &retryCount, &traceparent, &storedCorrelationID)
+	if err != nil {
+		t.Fatalf("query outbox: %v", err)
+	}
+	if eventType != contract.EventType {
+		t.Errorf("event_type = %q, want %q", eventType, contract.EventType)
+	}
+	if publishedAt != nil {
+		t.Errorf("published_at = %v, want nil", *publishedAt)
+	}
+	if retryCount != 0 {
+		t.Errorf("retry_count = %d, want 0", retryCount)
+	}
+	if traceparent == nil {
+		t.Fatal("traceparent is nil")
+	}
+	carrier := propagation.MapCarrier{}
+	propagation.TraceContext{}.Inject(ctx, carrier)
+	if *traceparent != carrier.Get(contract.HeaderTraceparent) {
+		t.Errorf("traceparent = %q, want %q", *traceparent, carrier.Get(contract.HeaderTraceparent))
+	}
+	if storedCorrelationID == nil || *storedCorrelationID != correlationID {
+		t.Fatalf("correlation_id = %v, want %q", storedCorrelationID, correlationID)
+	}
+
+	var payload contract.BookingCreated
+	if err := json.Unmarshal(payloadRaw, &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if payload.BookingID != created.ID.String() {
+		t.Errorf("payload.BookingID = %q, want %q", payload.BookingID, created.ID.String())
+	}
+	if payload.RoomID != roomID.String() {
+		t.Errorf("payload.RoomID = %q, want %q", payload.RoomID, roomID.String())
+	}
+	if payload.Status != string(app.StatusPending) {
+		t.Errorf("payload.Status = %q, want %q", payload.Status, app.StatusPending)
+	}
+	if payload.TotalPriceCents != created.TotalPriceCents {
+		t.Errorf("payload.TotalPriceCents = %d, want %d", payload.TotalPriceCents, created.TotalPriceCents)
+	}
+	if !payload.CreatedAt.Equal(now) {
+		t.Errorf("payload.CreatedAt = %v, want %v", payload.CreatedAt, now)
+	}
+	if len(payload.GuestIDs) != 2 || payload.GuestIDs[0] != guest1.String() || payload.GuestIDs[1] != guest2.String() {
+		t.Errorf("payload.GuestIDs = %v, want [%s %s]", payload.GuestIDs, guest1, guest2)
+	}
+}
+
+func TestRepositoryCreatePendingConflictDoesNotWriteOutboxEvent(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	checkIn := mustDate(t, "2099-01-10")
+	checkOut := mustDate(t, "2099-01-13")
+	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+
+	if _, err := repo.CreatePending(ctx, roomID, checkIn, checkOut, 4800000, []uuid.UUID{guestID}, now); err != nil {
+		t.Fatalf("CreatePending first: %v", err)
+	}
+	if _, err := repo.CreatePending(ctx, roomID, checkIn, checkOut, 4800000, []uuid.UUID{guestID}, now); !errors.Is(err, app.ErrConflict) {
+		t.Fatalf("CreatePending conflict error = %v, want ErrConflict", err)
+	}
+
+	var count int
+	if err := pool.QueryRow(ctx, `select count(*) from outbox`).Scan(&count); err != nil {
+		t.Fatalf("count outbox: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("outbox rows = %d, want 1", count)
 	}
 }
 

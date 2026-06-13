@@ -3,14 +3,20 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 )
 
 type BookingConfig struct {
-	Port            string
-	DatabaseURL     string
-	HotelServiceURL string
-	GuestServiceURL string
-	OtelEndpoint    string
+	Port             string
+	DatabaseURL      string
+	HotelServiceURL  string
+	GuestServiceURL  string
+	OtelEndpoint     string
+	RabbitMQHost     string
+	RabbitMQPort     string
+	RabbitMQUser     string
+	RabbitMQPassword string
+	RabbitMQVhost    string
 }
 
 type HotelConfig struct {
@@ -23,13 +29,30 @@ type GuestConfig struct {
 	DatabaseURL string
 }
 
+type NotificationConfig struct {
+	Port         string
+	OtelEndpoint string
+
+	RabbitMQHost           string
+	RabbitMQPort           string
+	RabbitMQUser           string
+	RabbitMQPassword       string
+	RabbitMQVhost          string
+	NotificationMaxRetries int
+}
+
 func LoadBooking() (BookingConfig, error) {
 	cfg := BookingConfig{
-		Port:            getenv("PORT", "8080"),
-		DatabaseURL:     os.Getenv("DATABASE_URL"),
-		HotelServiceURL: os.Getenv("HOTEL_SERVICE_URL"),
-		GuestServiceURL: os.Getenv("GUEST_SERVICE_URL"),
-		OtelEndpoint:    os.Getenv("OTEL_ENDPOINT"),
+		Port:             getenv("PORT", "8080"),
+		DatabaseURL:      os.Getenv("DATABASE_URL"),
+		HotelServiceURL:  os.Getenv("HOTEL_SERVICE_URL"),
+		GuestServiceURL:  os.Getenv("GUEST_SERVICE_URL"),
+		OtelEndpoint:     os.Getenv("OTEL_ENDPOINT"),
+		RabbitMQHost:     getenv("RABBITMQ_HOST", "localhost"),
+		RabbitMQPort:     getenv("RABBITMQ_PORT", "5672"),
+		RabbitMQUser:     getenv("RABBITMQ_USER", "guest"),
+		RabbitMQPassword: getenv("RABBITMQ_PASSWORD", "guest"),
+		RabbitMQVhost:    getenv("RABBITMQ_VHOST", "/"),
 	}
 	if cfg.DatabaseURL == "" {
 		return BookingConfig{}, fmt.Errorf("DATABASE_URL is required")
@@ -68,13 +91,47 @@ func LoadGuest() (GuestConfig, error) {
 	return cfg, nil
 }
 
-func (c BookingConfig) Addr() string { return fmt.Sprintf(":%s", c.Port) }
-func (c HotelConfig) Addr() string   { return fmt.Sprintf(":%s", c.Port) }
-func (c GuestConfig) Addr() string   { return fmt.Sprintf(":%s", c.Port) }
+func LoadNotification() (NotificationConfig, error) {
+	maxRetries, err := positiveIntEnv("NOTIFICATION_MAX_RETRIES", 3)
+	if err != nil {
+		return NotificationConfig{}, err
+	}
+	return NotificationConfig{
+		Port:                   getenv("PORT", "8080"),
+		OtelEndpoint:           os.Getenv("OTEL_ENDPOINT"),
+		NotificationMaxRetries: maxRetries,
+
+		RabbitMQHost:     getenv("RABBITMQ_HOST", "localhost"),
+		RabbitMQPort:     getenv("RABBITMQ_PORT", "5672"),
+		RabbitMQUser:     getenv("RABBITMQ_USER", "guest"),
+		RabbitMQPassword: getenv("RABBITMQ_PASSWORD", "guest"),
+		RabbitMQVhost:    getenv("RABBITMQ_VHOST", "/"),
+	}, nil
+}
+
+func (c BookingConfig) Addr() string      { return fmt.Sprintf(":%s", c.Port) }
+func (c HotelConfig) Addr() string        { return fmt.Sprintf(":%s", c.Port) }
+func (c GuestConfig) Addr() string        { return fmt.Sprintf(":%s", c.Port) }
+func (c NotificationConfig) Addr() string { return fmt.Sprintf(":%s", c.Port) }
 
 func getenv(key, fallback string) string {
 	if value := os.Getenv(key); value != "" {
 		return value
 	}
 	return fallback
+}
+
+func positiveIntEnv(key string, fallback int) (int, error) {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a positive integer: %w", key, err)
+	}
+	if parsed < 1 {
+		return 0, fmt.Errorf("%s must be a positive integer", key)
+	}
+	return parsed, nil
 }

@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
+	otelprometheus "go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -22,10 +24,12 @@ const (
 )
 
 func newResource() *resource.Resource {
+	host, _ := os.Hostname()
 	return resource.NewWithAttributes(
 		semconv.SchemaURL,
 		semconv.ServiceName(serviceName),
 		semconv.ServiceVersion(serviceVersion),
+		semconv.ServiceInstanceID(host),
 	)
 }
 
@@ -73,8 +77,13 @@ func NewMeterProvider(ctx context.Context, endpoint string) (*metric.MeterProvid
 	if err != nil {
 		return nil, err
 	}
+	prometheusExporter, err := otelprometheus.New()
+	if err != nil {
+		return nil, err
+	}
 	return metric.NewMeterProvider(
 		metric.WithReader(metric.NewPeriodicReader(exporter, metric.WithInterval(15*time.Second))),
+		metric.WithReader(prometheusExporter),
 		metric.WithResource(newResource()),
 	), nil
 }
