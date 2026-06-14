@@ -20,8 +20,13 @@ type BookingConfig struct {
 }
 
 type HotelConfig struct {
-	Port        string
-	DatabaseURL string
+	Port             string
+	DatabaseURL      string
+	RabbitMQHost     string
+	RabbitMQPort     string
+	RabbitMQUser     string
+	RabbitMQPassword string
+	RabbitMQVhost    string
 }
 
 type GuestConfig struct {
@@ -76,8 +81,13 @@ func LoadBooking() (BookingConfig, error) {
 
 func LoadHotel() (HotelConfig, error) {
 	cfg := HotelConfig{
-		Port:        getenv("PORT", "8080"),
-		DatabaseURL: os.Getenv("DATABASE_URL"),
+		Port:             getenv("PORT", "8080"),
+		DatabaseURL:      os.Getenv("DATABASE_URL"),
+		RabbitMQHost:     getenv("RABBITMQ_HOST", "localhost"),
+		RabbitMQPort:     getenv("RABBITMQ_PORT", "5672"),
+		RabbitMQUser:     getenv("RABBITMQ_USER", "guest"),
+		RabbitMQPassword: getenv("RABBITMQ_PASSWORD", "guest"),
+		RabbitMQVhost:    getenv("RABBITMQ_VHOST", "/"),
 	}
 	if cfg.DatabaseURL == "" {
 		return HotelConfig{}, fmt.Errorf("DATABASE_URL is required")

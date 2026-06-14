@@ -1,0 +1,129 @@
+//go:build integration
+
+package postgres_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/adapters/postgres"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/migrate"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/testcontainers/testcontainers-go"
+	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+	"github.com/testcontainers/testcontainers-go/wait"
+)
+
+func TestReserveRoomCreatesReservationAndSuccessOutbox(t *testing.T) {
+	ctx := context.Background()
+	pool := hotelSagaPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+	roomID := seedSagaRoom(t, ctx, pool, 2)
+	bookingID := uuid.New()
+	command := app.ReserveRoomCommand{BookingID: bookingID, RoomID: roomID, CheckIn: sagaDate(2099, 6, 1), CheckOut: sagaDate(2099, 6, 3), GuestCount: 2}
+
+	if err := repo.ReserveRoom(ctx, command); err != nil {
+		t.Fatalf("ReserveRoom: %v", err)
+	}
+
+	var status string
+	if err := pool.QueryRow(ctx, `select status from room_reservations where booking_id=$1`, bookingID).Scan(&status); err != nil {
+		t.Fatalf("query reservation: %v", err)
+	}
+	if status != "Reserved" {
+		t.Fatalf("status = %q", status)
+	}
+	assertHotelReply(t, ctx, pool, bookingID, contract.EventRoomReserved)
+}
+
+func TestReserveRoomEmitsFailureForCapacityAndOverlap(t *testing.T) {
+	ctx := context.Background()
+	pool := hotelSagaPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+	roomID := seedSagaRoom(t, ctx, pool, 1)
+
+	overCapacityID := uuid.New()
+	if err := repo.ReserveRoom(ctx, app.ReserveRoomCommand{BookingID: overCapacityID, RoomID: roomID, CheckIn: sagaDate(2099, 7, 1), CheckOut: sagaDate(2099, 7, 3), GuestCount: 2}); err != nil {
+		t.Fatalf("capacity failure: %v", err)
+	}
+	assertHotelFailureCode(t, ctx, pool, overCapacityID, "CapacityExceeded")
+
+	firstID := uuid.New()
+	if err := repo.ReserveRoom(ctx, app.ReserveRoomCommand{BookingID: firstID, RoomID: roomID, CheckIn: sagaDate(2099, 8, 1), CheckOut: sagaDate(2099, 8, 3), GuestCount: 1}); err != nil {
+		t.Fatalf("first reservation: %v", err)
+	}
+	overlapID := uuid.New()
+	if err := repo.ReserveRoom(ctx, app.ReserveRoomCommand{BookingID: overlapID, RoomID: roomID, CheckIn: sagaDate(2099, 8, 2), CheckOut: sagaDate(2099, 8, 4), GuestCount: 1}); err != nil {
+		t.Fatalf("overlap failure: %v", err)
+	}
+	assertHotelFailureCode(t, ctx, pool, overlapID, "DatesUnavailable")
+}
+
+func assertHotelReply(t *testing.T, ctx context.Context, pool *pgxpool.Pool, bookingID uuid.UUID, wantType string) []byte {
+	t.Helper()
+	var eventType string
+	var payload []byte
+	if err := pool.QueryRow(ctx, `select event_type, payload from outbox where payload->>'bookingId'=$1`, bookingID.String()).Scan(&eventType, &payload); err != nil {
+		t.Fatalf("query outbox: %v", err)
+	}
+	if eventType != wantType {
+		t.Fatalf("event type = %q, want %q", eventType, wantType)
+	}
+	return payload
+}
+
+func assertHotelFailureCode(t *testing.T, ctx context.Context, pool *pgxpool.Pool, bookingID uuid.UUID, wantCode string) {
+	t.Helper()
+	payload := assertHotelReply(t, ctx, pool, bookingID, contract.EventRoomReservationFailed)
+	var event contract.RoomReservationFailed
+	if err := json.Unmarshal(payload, &event); err != nil {
+		t.Fatalf("decode failure: %v", err)
+	}
+	if event.Code != wantCode {
+		t.Fatalf("code = %q, want %q", event.Code, wantCode)
+	}
+}
+
+func seedSagaRoom(t *testing.T, ctx context.Context, pool *pgxpool.Pool, maxGuests int) uuid.UUID {
+	t.Helper()
+	hotelID := uuid.New()
+	roomID := uuid.New()
+	if _, err := pool.Exec(ctx, `insert into hotels (id,name,address,city,star_rating,description) values ($1,'H','A','C',5,'D')`, hotelID); err != nil {
+		t.Fatalf("seed hotel: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `insert into rooms (id,hotel_id,room_number,type,price_per_night_cents,max_guests) values ($1,$2,'101','Double',10000,$3)`, roomID, hotelID, maxGuests); err != nil {
+		t.Fatalf("seed room: %v", err)
+	}
+	return roomID
+}
+
+func sagaDate(year int, month time.Month, day int) time.Time {
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
+func hotelSagaPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
+	t.Helper()
+	container, err := tcpostgres.Run(ctx, "postgres:17-alpine", tcpostgres.WithDatabase("hotel"), tcpostgres.WithUsername("hotel"), tcpostgres.WithPassword("hotel"), testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2)))
+	if err != nil {
+		t.Fatalf("start postgres: %v", err)
+	}
+	t.Cleanup(func() { _ = container.Terminate(context.Background()) })
+	connString, err := container.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		t.Fatalf("connection string: %v", err)
+	}
+	if err := migrate.Run(connString); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	pool, err := pgxpool.New(ctx, connString)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
