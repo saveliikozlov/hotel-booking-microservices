@@ -16,10 +16,11 @@ events, and decides the next step or the compensation path.
 
 We chose orchestration over choreography for four reasons:
 
-1. **Queryable in-flight state.** The assignment requires the saga's current
-   state to be queryable by a correlation ID. With orchestration the whole state
-   machine lives in one table in one service, so `GET /api/bookings/{id}` reads
-   it directly. In choreography the state is implicit and scattered across each
+1. **Queryable in-flight state.** The whole state machine lives in one table in
+   one service, so `GET /api/bookings/{bookingId}` reads it directly. 
+   `booking_id` is the saga key; the stored 
+   `correlation_id` ties messages, logs, and traces together. In choreography
+   the state is implicit and scattered across each
    service's local status, so reconstructing "where is this saga right now"
    means querying several services — exactly the synchronous cross-service read
    the assignment forbids.
@@ -37,8 +38,8 @@ We chose orchestration over choreography for four reasons:
    across the participants.
 
 The trade-off is that the coordinator is a focal point of coordination logic;
-we accept it because the participants (guest, hotel, notification) stay simple —
-each only reacts to one command and replies with one event.
+we accept it because the participants stay simple: each reacts to a command and
+replies with an event.
 
 No saga handler performs a synchronous HTTP or gRPC read from another service.
 Every command contains all request data needed by its receiver, and every
@@ -132,7 +133,8 @@ retries and DLQ handling expose stuck work for recovery.
    - Trigger: `RoomReserved`, carrying the reservation ID.
    - Local transaction: record the reservation ID, change booking from `Pending`
      to `Confirmed`, advance saga state, and enqueue `BookingConfirmed`.
-5. **Send confirmation notification** - owned by `notification-service`.
+5. **Send confirmation notification** - a stateless post-pivot extension owned
+   by `notification-service`.
    - Trigger: `BookingConfirmed`.
    - Local action: simulate customer confirmation delivery and log it. Publish
      `NotificationSent` directly with RabbitMQ publisher confirms, then ACK the
@@ -237,11 +239,17 @@ Every message has a controlled message ID, `correlation_id`, `traceparent`,
 | `NotificationFailed`    | Reserved     | Booking      | future durable-notification failure event          |
 
 All stateful producers write messages through their Transactional Outbox.
-Notification has no database or local business transaction, so it publishes
-`NotificationSent` directly with RabbitMQ publisher confirms and ACKs the input
-only after the broker confirms the reply. Stateful forward and compensation
-consumers use `processed_messages`; the dedup record and local business write
-commit in the same database transaction.
+The required transactional saga work is performed by Booking, Guest, and Hotel:
+`ValidateGuests`, `GuestsValidated`, `ReserveRoom`, `RoomReserved`, and
+`BookingConfirmed` are all published through their owners' Outboxes. Notification
+is an additional stateless post-pivot participant. Because no Notification
+database is provisioned and it has no local business transaction, it cannot host
+a Transactional Outbox; it publishes `NotificationSent` directly with RabbitMQ
+publisher confirms and ACKs the input only after the broker confirms the reply.
+This exception is explicit rather than claiming Notification has Outbox
+guarantees it does not implement. Durable consumer idempotency with
+`processed_messages` is handled separately in Assignment Step 4 and is not
+claimed as part of the current Step 2 implementation.
 
 ## Non-Compensatable Action
 
