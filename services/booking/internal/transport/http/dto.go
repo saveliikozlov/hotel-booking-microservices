@@ -13,6 +13,11 @@ type CreateBookingRequest struct {
 	ForceConfirmationFailure bool        `json:"forceConfirmationFailure,omitempty"`
 }
 
+type CreateBookingResponse struct {
+	app.Booking
+	CorrelationID string `json:"correlationId"`
+}
+
 type BookingView struct {
 	app.Booking
 	Saga *app.SagaView `json:"saga,omitempty"`

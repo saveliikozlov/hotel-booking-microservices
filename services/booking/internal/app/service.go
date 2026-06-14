@@ -28,7 +28,7 @@ type Store interface {
 	List(ctx context.Context, page pagination.Page) ([]Booking, error)
 	Get(ctx context.Context, id uuid.UUID) (Booking, error)
 	GetWithSaga(ctx context.Context, id uuid.UUID) (Booking, *SagaView, error)
-	HasActiveOverlap(ctx context.Context, roomID uuid.UUID, checkIn, checkOut, now time.Time) (bool, error)
+	HasActiveOverlap(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time) (bool, error)
 	CreatePendingSaga(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, forceConfirmationFailure bool, now time.Time) (Booking, error)
 	Cancel(ctx context.Context, id uuid.UUID, now time.Time) (Booking, error)
 	Complete(ctx context.Context, id uuid.UUID) (Booking, error)
@@ -117,7 +117,7 @@ func (s *Service) Availability(ctx context.Context, args CheckAvailabilityArgs) 
 	} else if err != nil {
 		return Availability{}, ErrHotelService
 	}
-	overlap, err := s.repo.HasActiveOverlap(ctx, args.RoomID, checkIn, checkOut, now)
+	overlap, err := s.repo.HasActiveOverlap(ctx, args.RoomID, checkIn, checkOut)
 	if err != nil {
 		return Availability{}, err
 	}
@@ -157,9 +157,21 @@ func (s *Service) OnGuestsValidated(ctx context.Context, ev contract.GuestsValid
 	})
 }
 
+func (s *Service) OnGuestValidationFailed(ctx context.Context, ev contract.GuestValidationFailed) error {
+	return s.advance(ctx, ev.BookingID, "guest validation failed", func(sg Saga, b Booking) (SagaStep, bool, error) {
+		return decideGuestValidationFailed(sg, b, ev)
+	})
+}
+
 func (s *Service) OnRoomReserved(ctx context.Context, ev contract.RoomReserved) error {
 	return s.advance(ctx, ev.BookingID, "room reserved", func(sg Saga, b Booking) (SagaStep, bool, error) {
 		return decideRoomReserved(sg, b, ev)
+	})
+}
+
+func (s *Service) OnRoomReservationFailed(ctx context.Context, ev contract.RoomReservationFailed) error {
+	return s.advance(ctx, ev.BookingID, "room reservation failed", func(sg Saga, b Booking) (SagaStep, bool, error) {
+		return decideRoomReservationFailed(sg, b, ev)
 	})
 }
 

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/otel"
@@ -21,7 +20,9 @@ const consumerTracerName = "booking-service/rabbitmq"
 
 type Coordinator interface {
 	OnGuestsValidated(context.Context, contract.GuestsValidated) error
+	OnGuestValidationFailed(context.Context, contract.GuestValidationFailed) error
 	OnRoomReserved(context.Context, contract.RoomReserved) error
+	OnRoomReservationFailed(context.Context, contract.RoomReservationFailed) error
 	OnNotificationSent(context.Context, contract.NotificationSent) error
 }
 
@@ -108,12 +109,24 @@ func dispatch(ctx context.Context, coordinator Coordinator, eventType string, bo
 			return err
 		}
 		return coordinator.OnGuestsValidated(ctx, ev)
+	case contract.EventGuestValidationFailed:
+		var ev contract.GuestValidationFailed
+		if err := json.Unmarshal(body, &ev); err != nil {
+			return err
+		}
+		return coordinator.OnGuestValidationFailed(ctx, ev)
 	case contract.EventRoomReserved:
 		var ev contract.RoomReserved
 		if err := json.Unmarshal(body, &ev); err != nil {
 			return err
 		}
 		return coordinator.OnRoomReserved(ctx, ev)
+	case contract.EventRoomReservationFailed:
+		var ev contract.RoomReservationFailed
+		if err := json.Unmarshal(body, &ev); err != nil {
+			return err
+		}
+		return coordinator.OnRoomReservationFailed(ctx, ev)
 	case contract.EventNotificationSent:
 		var ev contract.NotificationSent
 		if err := json.Unmarshal(body, &ev); err != nil {
@@ -121,7 +134,6 @@ func dispatch(ctx context.Context, coordinator Coordinator, eventType string, bo
 		}
 		return coordinator.OnNotificationSent(ctx, ev)
 	default:
-		correlation.Logger(ctx).WarnContext(ctx, "unhandled saga event", "event_type", eventType)
-		return nil
+		return fmt.Errorf("unsupported saga event type %q", eventType)
 	}
 }

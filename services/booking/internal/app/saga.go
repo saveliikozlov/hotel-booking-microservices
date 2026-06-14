@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 
@@ -34,7 +36,7 @@ type Saga struct {
 type SagaView struct {
 	State         SagaState `json:"state"`
 	CorrelationID string    `json:"correlationId"`
-	FailureReason *string   `json:"failureReason,omitempty"`
+	FailureReason *string   `json:"cancellationReason,omitempty"`
 }
 
 type OutboxCommand struct {
@@ -48,6 +50,7 @@ type SagaStep struct {
 	NextState     SagaState
 	ReservationID *uuid.UUID
 	BookingStatus *Status
+	FailureReason *string
 	Outbox        []OutboxCommand
 }
 
@@ -109,6 +112,22 @@ func decideGuestsValidated(s Saga, b Booking, _ contract.GuestsValidated) (SagaS
 	return SagaStep{NextState: SagaReservingRoom, Outbox: []OutboxCommand{cmd}}, true, nil
 }
 
+func decideGuestValidationFailed(s Saga, _ Booking, ev contract.GuestValidationFailed) (SagaStep, bool, error) {
+	if s.State != SagaValidatingGuests {
+		return SagaStep{}, false, nil
+	}
+	reason := "guest_validation_failed"
+	if len(ev.MissingGuestIDs) > 0 {
+		reason += ": missing guest IDs: " + strings.Join(ev.MissingGuestIDs, ", ")
+	}
+	cancelled := StatusCancelled
+	return SagaStep{
+		NextState:     SagaCancelled,
+		BookingStatus: &cancelled,
+		FailureReason: &reason,
+	}, true, nil
+}
+
 func decideRoomReserved(s Saga, b Booking, ev contract.RoomReserved) (SagaStep, bool, error) {
 	if s.State != SagaReservingRoom {
 		return SagaStep{}, false, nil
@@ -127,6 +146,25 @@ func decideRoomReserved(s Saga, b Booking, ev contract.RoomReserved) (SagaStep, 
 		ReservationID: &resID,
 		BookingStatus: &confirmed,
 		Outbox:        []OutboxCommand{cmd},
+	}, true, nil
+}
+
+func decideRoomReservationFailed(s Saga, _ Booking, ev contract.RoomReservationFailed) (SagaStep, bool, error) {
+	if s.State != SagaReservingRoom {
+		return SagaStep{}, false, nil
+	}
+	reason := ev.Code
+	if reason == "" {
+		reason = "room_reservation_failed"
+	}
+	if ev.Message != "" {
+		reason = fmt.Sprintf("%s: %s", reason, ev.Message)
+	}
+	cancelled := StatusCancelled
+	return SagaStep{
+		NextState:     SagaCancelled,
+		BookingStatus: &cancelled,
+		FailureReason: &reason,
 	}, true, nil
 }
 

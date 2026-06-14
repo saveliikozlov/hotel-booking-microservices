@@ -27,11 +27,10 @@ func (r *Repository) CreatePendingSaga(ctx context.Context, roomID uuid.UUID, ch
 	}()
 
 	bookingID := uuid.New()
-	expiresAt := now.Add(app.PendingBookingTTL)
 	if _, err = tx.Exec(ctx, `
-		insert into bookings (id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at, expires_at)
-		values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		bookingID, roomID, checkIn, checkOut, app.StatusPending, totalPriceCents, now, expiresAt); err != nil {
+		insert into bookings (id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at)
+		values ($1,$2,$3,$4,$5,$6,$7)`,
+		bookingID, roomID, checkIn, checkOut, app.StatusPending, totalPriceCents, now); err != nil {
 		return app.Booking{}, err
 	}
 
@@ -75,7 +74,6 @@ func (r *Repository) CreatePendingSaga(ctx context.Context, roomID uuid.UUID, ch
 		Status:          app.StatusPending,
 		TotalPriceCents: totalPriceCents,
 		CreatedAt:       now,
-		ExpiresAt:       expiresAt,
 		GuestIDs:        guestIDsCopy,
 	}
 	return stored.Public(), nil
@@ -118,8 +116,12 @@ func (r *Repository) Advance(ctx context.Context, bookingID uuid.UUID, decide fu
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if _, err = tx.Exec(ctx, `
 		update booking_sagas
-		set state=$2, reservation_id=coalesce($3, reservation_id), version=version+1, updated_at=$4
-		where booking_id=$1`, bookingID, string(step.NextState), step.ReservationID, now); err != nil {
+		set state=$2,
+			reservation_id=coalesce($3, reservation_id),
+			failure_reason=coalesce($4, failure_reason),
+			version=version+1,
+			updated_at=$5
+		where booking_id=$1`, bookingID, string(step.NextState), step.ReservationID, step.FailureReason, now); err != nil {
 		return err
 	}
 	if step.BookingStatus != nil {
@@ -137,7 +139,7 @@ func (r *Repository) Advance(ctx context.Context, bookingID uuid.UUID, decide fu
 
 func (r *Repository) loadBookingTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (app.Booking, error) {
 	var b app.StoredBooking
-	if err := scanBooking(tx.QueryRow(ctx, `select id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at, expires_at from bookings where id=$1`, id), &b); err != nil {
+	if err := scanBooking(tx.QueryRow(ctx, `select id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at from bookings where id=$1`, id), &b); err != nil {
 		return app.Booking{}, err
 	}
 	rows, err := tx.Query(ctx, `select guest_id from booking_guests where booking_id=$1 order by guest_id`, id)

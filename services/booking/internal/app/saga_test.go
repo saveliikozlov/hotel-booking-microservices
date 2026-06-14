@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
@@ -71,5 +72,48 @@ func TestDecideNotificationSentCompletes(t *testing.T) {
 	}
 	if len(step.Outbox) != 0 {
 		t.Fatalf("expected no outbox, got %+v", step.Outbox)
+	}
+}
+
+func TestDecideGuestValidationFailedCancelsSagaAndBooking(t *testing.T) {
+	b := sampleBooking()
+	missingID := uuid.NewString()
+	step, ok, err := decideGuestValidationFailed(
+		Saga{State: SagaValidatingGuests},
+		b,
+		contract.GuestValidationFailed{BookingID: b.ID.String(), MissingGuestIDs: []string{missingID}},
+	)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if step.NextState != SagaCancelled {
+		t.Fatalf("next=%v", step.NextState)
+	}
+	if step.BookingStatus == nil || *step.BookingStatus != StatusCancelled {
+		t.Fatalf("booking status=%v", step.BookingStatus)
+	}
+	if step.FailureReason == nil || !strings.Contains(*step.FailureReason, missingID) {
+		t.Fatalf("failure reason=%v", step.FailureReason)
+	}
+}
+
+func TestDecideRoomReservationFailedCancelsSagaAndBooking(t *testing.T) {
+	b := sampleBooking()
+	step, ok, err := decideRoomReservationFailed(
+		Saga{State: SagaReservingRoom},
+		b,
+		contract.RoomReservationFailed{BookingID: b.ID.String(), Code: "room_unavailable", Message: "room already reserved"},
+	)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if step.NextState != SagaCancelled {
+		t.Fatalf("next=%v", step.NextState)
+	}
+	if step.BookingStatus == nil || *step.BookingStatus != StatusCancelled {
+		t.Fatalf("booking status=%v", step.BookingStatus)
+	}
+	if step.FailureReason == nil || *step.FailureReason != "room_unavailable: room already reserved" {
+		t.Fatalf("failure reason=%v", step.FailureReason)
 	}
 }

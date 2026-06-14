@@ -196,14 +196,13 @@ order.
 Happy path:
 
 ```text
-ValidatingGuests -> ReservingRoom -> ConfirmingBooking
--> SendingNotification -> Completed
+ValidatingGuests -> ReservingRoom -> SendingNotification -> Completed
 ```
 
 Compensation path:
 
 ```text
-ConfirmingBooking -> Compensating -> Cancelled
+ReservingRoom -> Compensating -> Cancelled
 ```
 
 Post-pivot delivery failure:

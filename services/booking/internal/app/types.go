@@ -16,7 +16,6 @@ type Booking struct {
 	Status          Status      `json:"status"`
 	TotalPriceCents int         `json:"totalPriceCents"`
 	CreatedAt       time.Time   `json:"createdAt"`
-	ExpiresAt       *time.Time  `json:"expiresAt,omitempty"`
 	GuestIDs        []uuid.UUID `json:"guestIds"`
 }
 
@@ -28,7 +27,6 @@ type StoredBooking struct {
 	Status          Status
 	TotalPriceCents int
 	CreatedAt       time.Time
-	ExpiresAt       time.Time
 	GuestIDs        []uuid.UUID
 }
 
@@ -49,10 +47,6 @@ type RoomDetails struct {
 }
 
 func (b StoredBooking) Public() Booking {
-	var expiresAt *time.Time
-	if b.Status == StatusPending {
-		expiresAt = new(b.ExpiresAt)
-	}
 	return Booking{
 		ID:              b.ID,
 		RoomID:          b.RoomID,
@@ -61,7 +55,6 @@ func (b StoredBooking) Public() Booking {
 		Status:          b.Status,
 		TotalPriceCents: b.TotalPriceCents,
 		CreatedAt:       b.CreatedAt,
-		ExpiresAt:       expiresAt,
 		GuestIDs:        b.GuestIDs,
 	}
 }

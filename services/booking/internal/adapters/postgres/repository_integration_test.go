@@ -31,7 +31,7 @@ func TestRepositoryAvailabilityWithRealPostgres(t *testing.T) {
 	checkOut := mustDate(t, "2099-06-03")
 	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 
-	overlap, err := repo.HasActiveOverlap(ctx, roomID, checkIn, checkOut, now)
+	overlap, err := repo.HasActiveOverlap(ctx, roomID, checkIn, checkOut)
 	if err != nil {
 		t.Fatalf("HasActiveOverlap before create: %v", err)
 	}
@@ -50,23 +50,23 @@ func TestRepositoryAvailabilityWithRealPostgres(t *testing.T) {
 		t.Fatalf("guest IDs = %v, want [%s]", created.GuestIDs, guestID)
 	}
 
-	overlap, err = repo.HasActiveOverlap(ctx, roomID, checkIn, checkOut, now)
+	overlap, err = repo.HasActiveOverlap(ctx, roomID, checkIn, checkOut)
 	if err != nil {
 		t.Fatalf("HasActiveOverlap after pending: %v", err)
 	}
 	if !overlap {
-		t.Fatal("non-expired pending booking should block availability")
+		t.Fatal("pending booking should block availability")
 	}
 
-	if _, err := repo.ExpirePending(ctx, now.Add(app.PendingBookingTTL+time.Second)); err != nil {
-		t.Fatalf("ExpirePending: %v", err)
+	if _, err := repo.Cancel(ctx, created.ID, now.Add(24*time.Hour)); err != nil {
+		t.Fatalf("Cancel: %v", err)
 	}
-	overlap, err = repo.HasActiveOverlap(ctx, roomID, checkIn, checkOut, now.Add(app.PendingBookingTTL+time.Second))
+	overlap, err = repo.HasActiveOverlap(ctx, roomID, checkIn, checkOut)
 	if err != nil {
-		t.Fatalf("HasActiveOverlap after expiry: %v", err)
+		t.Fatalf("HasActiveOverlap after cancel: %v", err)
 	}
 	if overlap {
-		t.Fatal("expired pending booking should not block availability")
+		t.Fatal("cancelled booking should not block availability")
 	}
 }
 
@@ -79,63 +79,15 @@ func TestRepositoryLifecycleTransitionsUseDatabasePredicates(t *testing.T) {
 	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
 	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 
-	expired, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-07-01"), mustDate(t, "2099-07-03"), 1600000, []uuid.UUID{guestID}, false, now.Add(-app.PendingBookingTTL-time.Second))
+	pending, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-07-01"), mustDate(t, "2099-07-03"), 1600000, []uuid.UUID{guestID}, false, now.Add(-24*time.Hour))
 	if err != nil {
-		t.Fatalf("CreatePendingSaga expired: %v", err)
+		t.Fatalf("CreatePendingSaga: %v", err)
 	}
-	if _, err := repo.Confirm(ctx, expired.ID, now); !errors.Is(err, app.ErrExpiredPending) {
-		t.Fatalf("Confirm expired error = %v, want ErrExpiredPending", err)
-	}
-
-	fresh, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-08-01"), mustDate(t, "2099-08-03"), 1600000, []uuid.UUID{guestID}, false, now)
-	if err != nil {
-		t.Fatalf("CreatePendingSaga fresh: %v", err)
-	}
-	if _, err := repo.Cancel(ctx, fresh.ID, now); err != nil {
+	if _, err := repo.Cancel(ctx, pending.ID, now); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}
-	if _, err := repo.Complete(ctx, fresh.ID); !errors.Is(err, app.ErrInvalidTransition) {
+	if _, err := repo.Complete(ctx, pending.ID); !errors.Is(err, app.ErrInvalidTransition) {
 		t.Fatalf("Complete cancelled error = %v, want ErrInvalidTransition", err)
-	}
-}
-
-func TestRepositoryExpiredPendingTransitionsPersistExpired(t *testing.T) {
-	ctx := context.Background()
-	pool := postgresPool(t, ctx)
-	repo := postgres.NewRepository(pool)
-
-	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
-	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
-	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
-
-	toConfirm, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-09-01"), mustDate(t, "2099-09-03"), 1600000, []uuid.UUID{guestID}, false, now.Add(-app.PendingBookingTTL-time.Second))
-	if err != nil {
-		t.Fatalf("CreatePendingSaga to confirm: %v", err)
-	}
-	if _, err := repo.Confirm(ctx, toConfirm.ID, now); !errors.Is(err, app.ErrExpiredPending) {
-		t.Fatalf("Confirm expired error = %v, want ErrExpiredPending", err)
-	}
-	confirmedAfter, err := repo.Get(ctx, toConfirm.ID)
-	if err != nil {
-		t.Fatalf("Get after confirm: %v", err)
-	}
-	if confirmedAfter.Status != app.StatusExpired {
-		t.Fatalf("status after confirm = %s, want Expired", confirmedAfter.Status)
-	}
-
-	toCancel, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-10-01"), mustDate(t, "2099-10-03"), 1600000, []uuid.UUID{guestID}, false, now.Add(-app.PendingBookingTTL-time.Second))
-	if err != nil {
-		t.Fatalf("CreatePendingSaga to cancel: %v", err)
-	}
-	if _, err := repo.Cancel(ctx, toCancel.ID, now); !errors.Is(err, app.ErrExpiredPending) {
-		t.Fatalf("Cancel expired error = %v, want ErrExpiredPending", err)
-	}
-	cancelledAfter, err := repo.Get(ctx, toCancel.ID)
-	if err != nil {
-		t.Fatalf("Get after cancel: %v", err)
-	}
-	if cancelledAfter.Status != app.StatusExpired {
-		t.Fatalf("status after cancel = %s, want Expired", cancelledAfter.Status)
 	}
 }
 
@@ -178,45 +130,8 @@ func TestRepositoryCreatePendingReturnsAllFields(t *testing.T) {
 	if !b.CreatedAt.Equal(now) {
 		t.Errorf("CreatedAt = %v, want %v", b.CreatedAt, now)
 	}
-	if b.ExpiresAt == nil {
-		t.Error("ExpiresAt is nil for pending booking")
-	} else if want := now.Add(app.PendingBookingTTL); !b.ExpiresAt.Equal(want) {
-		t.Errorf("ExpiresAt = %v, want %v", b.ExpiresAt, want)
-	}
 	if len(b.GuestIDs) != 2 {
 		t.Fatalf("len(GuestIDs) = %d, want 2", len(b.GuestIDs))
-	}
-}
-
-func TestRepositoryConfirmReturnsAllFields(t *testing.T) {
-	ctx := context.Background()
-	pool := postgresPool(t, ctx)
-	repo := postgres.NewRepository(pool)
-
-	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
-	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
-	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
-
-	pending, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-02-01"), mustDate(t, "2099-02-04"), 2400000, []uuid.UUID{guestID}, false, now)
-	if err != nil {
-		t.Fatalf("CreatePendingSaga: %v", err)
-	}
-
-	confirmed, err := repo.Confirm(ctx, pending.ID, now)
-	if err != nil {
-		t.Fatalf("Confirm: %v", err)
-	}
-	if confirmed.ID != pending.ID {
-		t.Errorf("ID = %s, want %s", confirmed.ID, pending.ID)
-	}
-	if confirmed.Status != app.StatusConfirmed {
-		t.Errorf("Status = %s, want Confirmed", confirmed.Status)
-	}
-	if confirmed.ExpiresAt != nil {
-		t.Error("ExpiresAt should be nil for confirmed booking")
-	}
-	if len(confirmed.GuestIDs) != 1 || confirmed.GuestIDs[0] != guestID {
-		t.Errorf("GuestIDs = %v, want [%s]", confirmed.GuestIDs, guestID)
 	}
 }
 
@@ -259,8 +174,8 @@ func TestRepositoryCompleteReturnsAllFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreatePendingSaga: %v", err)
 	}
-	if _, err := repo.Confirm(ctx, pending.ID, now); err != nil {
-		t.Fatalf("Confirm: %v", err)
+	if _, err := pool.Exec(ctx, `update bookings set status='Confirmed' where id=$1`, pending.ID); err != nil {
+		t.Fatalf("mark confirmed: %v", err)
 	}
 
 	completed, err := repo.Complete(ctx, pending.ID)
@@ -310,18 +225,23 @@ func TestRepositoryListPaginatesOnDistinctBookings(t *testing.T) {
 	}
 }
 
-func TestRepositoryExpiresAtNotNullConstraint(t *testing.T) {
+func TestRepositorySchemaHasNoExpiresAtColumn(t *testing.T) {
 	ctx := context.Background()
 	pool := postgresPool(t, ctx)
 
-	id := uuid.New()
-	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
-	_, err := pool.Exec(ctx,
-		`insert into bookings (id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at)
-		 values ($1, $2, '2099-06-01', '2099-06-03', 'Pending', 1000, now())`,
-		id, roomID)
-	if err == nil {
-		t.Fatal("expected NOT NULL constraint violation, got nil")
+	var exists bool
+	if err := pool.QueryRow(ctx, `
+		select exists (
+			select 1
+			from information_schema.columns
+			where table_schema = 'public'
+			  and table_name = 'bookings'
+			  and column_name = 'expires_at'
+		)`).Scan(&exists); err != nil {
+		t.Fatalf("inspect bookings schema: %v", err)
+	}
+	if exists {
+		t.Fatal("bookings.expires_at still exists")
 	}
 }
 

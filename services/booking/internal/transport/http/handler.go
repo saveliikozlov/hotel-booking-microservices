@@ -80,7 +80,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 // @Accept json
 // @Produce json
 // @Param booking body httptransport.CreateBookingRequest true "Booking input"
-// @Success 202 {object} app.Booking
+// @Success 202 {object} CreateBookingResponse
 // @Router /api/bookings [post]
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	var request CreateBookingRequest
@@ -99,9 +99,10 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	correlationID := correlation.IDFromContext(r.Context())
 	w.Header().Set("Location", "/api/bookings/"+created.ID.String())
-	w.Header().Set("X-Correlation-Id", correlation.IDFromContext(r.Context()))
-	httpjson.WriteJSON(w, http.StatusAccepted, created)
+	w.Header().Set("X-Correlation-Id", correlationID)
+	httpjson.WriteJSON(w, http.StatusAccepted, CreateBookingResponse{Booking: created, CorrelationID: correlationID})
 }
 
 // availability godoc
@@ -217,8 +218,6 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusConflict, "booking_conflict", "room is not available for the requested date range")
 	case errors.Is(err, app.ErrReferenced):
 		httpjson.WriteError(w, http.StatusConflict, "conflict", "cannot delete: booking is referenced by another resource")
-	case errors.Is(err, app.ErrExpiredPending):
-		httpjson.WriteError(w, http.StatusConflict, "conflict", "pending booking has expired")
 	case errors.Is(err, app.ErrInvalidTransition):
 		httpjson.WriteError(w, http.StatusConflict, "conflict", "invalid booking status transition")
 	default:

@@ -7,7 +7,6 @@ import (
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
@@ -31,12 +30,12 @@ func (r *Repository) List(ctx context.Context, page pagination.Page) ([]app.Book
 	// to booking rows — not to the cartesian product with booking_guests.
 	rows, err := r.db.Query(ctx, `
 		with page as (
-			select id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at, expires_at
+			select id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at
 			from bookings
 			order by created_at desc, id
 			limit $1 offset $2
 		)
-		select p.id, p.room_id, p.check_in_date, p.check_out_date, p.status, p.total_price_cents, p.created_at, p.expires_at, bg.guest_id
+		select p.id, p.room_id, p.check_in_date, p.check_out_date, p.status, p.total_price_cents, p.created_at, bg.guest_id
 		from page p
 		left join booking_guests bg on bg.booking_id = p.id
 		order by p.created_at desc, p.id, bg.guest_id`, page.Limit, page.Offset)
@@ -51,7 +50,7 @@ func (r *Repository) List(ctx context.Context, page pagination.Page) ([]app.Book
 	for rows.Next() {
 		var b app.StoredBooking
 		var guestID *uuid.UUID
-		if err := rows.Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt, &b.ExpiresAt, &guestID); err != nil {
+		if err := rows.Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt, &guestID); err != nil {
 			return nil, err
 		}
 		if _, seen := stored[b.ID]; !seen {
@@ -86,7 +85,7 @@ func (r *Repository) Get(ctx context.Context, id uuid.UUID) (app.Booking, error)
 	return b.Public(), nil
 }
 
-func (r *Repository) HasActiveOverlap(ctx context.Context, roomID uuid.UUID, checkIn, checkOut, now time.Time) (bool, error) {
+func (r *Repository) HasActiveOverlap(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time) (bool, error) {
 	var exists bool
 	err := r.db.QueryRow(ctx, `
 		select exists (
@@ -94,8 +93,8 @@ func (r *Repository) HasActiveOverlap(ctx context.Context, roomID uuid.UUID, che
 			where room_id=$1
 			  and check_in_date < $3
 			  and check_out_date > $2
-			  and (status = 'Confirmed' or (status = 'Pending' and expires_at > $4))
-		)`, roomID, checkIn, checkOut, now).Scan(&exists)
+			  and status in ('Pending', 'Confirmed')
+		)`, roomID, checkIn, checkOut).Scan(&exists)
 	return exists, err
 }
 
@@ -115,84 +114,20 @@ func nullableString(value string) *string {
 	return &value
 }
 
-// Confirm atomically confirms a pending non-expired booking.
-// If the booking was pending but expired, it is transitioned to Expired and ErrExpiredPending is returned.
-func (r *Repository) Confirm(ctx context.Context, id uuid.UUID, now time.Time) (app.Booking, error) {
-	now = now.Truncate(time.Microsecond)
-	var confirmed, expiredCount int64
+func (r *Repository) Cancel(ctx context.Context, id uuid.UUID, _ time.Time) (app.Booking, error) {
+	var b app.StoredBooking
 	err := r.db.QueryRow(ctx, `
-		with updated as (
-			update bookings
-			set status = 'Confirmed'
-			where id=$1 and status='Pending' and expires_at > $2
-			returning id
-		), expired as (
-			update bookings set status='Expired'
-			where id=$1 and status='Pending' and expires_at <= $2
-			  and not exists (select 1 from updated)
-			returning id
-		)
-		select
-			(select count(*) from updated),
-			(select count(*) from expired)
-	`, id, now).Scan(&confirmed, &expiredCount)
-	if err != nil {
-		return app.Booking{}, err
-	}
-	if expiredCount > 0 {
-		return app.Booking{}, app.ErrExpiredPending
-	}
-	if confirmed == 0 {
+		update bookings
+		set status='Cancelled'
+		where id=$1 and status in ('Pending', 'Confirmed')
+		returning id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at`, id).
+		Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
 		if _, getErr := r.getStored(ctx, id); getErr != nil {
 			return app.Booking{}, getErr
 		}
 		return app.Booking{}, app.ErrInvalidTransition
 	}
-	b, err := r.getStored(ctx, id)
-	if err != nil {
-		return app.Booking{}, err
-	}
-	b.GuestIDs, err = r.guestIDs(ctx, id)
-	if err != nil {
-		return app.Booking{}, err
-	}
-	return b.Public(), nil
-}
-
-// Cancel atomically cancels a pending (non-expired) or confirmed booking.
-// If the booking was pending but expired, it is transitioned to Expired and ErrExpiredPending is returned.
-func (r *Repository) Cancel(ctx context.Context, id uuid.UUID, now time.Time) (app.Booking, error) {
-	now = now.Truncate(time.Microsecond)
-	var cancelled, expiredCount int64
-	err := r.db.QueryRow(ctx, `
-		with expired as (
-			update bookings set status='Expired'
-			where id=$1 and status='Pending' and expires_at <= $2
-			returning id
-		), cancelled as (
-			update bookings set status='Cancelled'
-			where id=$1
-			  and (status='Confirmed' or (status='Pending' and expires_at > $2))
-			  and not exists (select 1 from expired)
-			returning id
-		)
-		select
-			(select count(*) from cancelled),
-			(select count(*) from expired)
-	`, id, now).Scan(&cancelled, &expiredCount)
-	if err != nil {
-		return app.Booking{}, err
-	}
-	if expiredCount > 0 {
-		return app.Booking{}, app.ErrExpiredPending
-	}
-	if cancelled == 0 {
-		if _, getErr := r.getStored(ctx, id); getErr != nil {
-			return app.Booking{}, getErr
-		}
-		return app.Booking{}, app.ErrInvalidTransition
-	}
-	b, err := r.getStored(ctx, id)
 	if err != nil {
 		return app.Booking{}, err
 	}
@@ -209,8 +144,8 @@ func (r *Repository) Complete(ctx context.Context, id uuid.UUID) (app.Booking, e
 		update bookings
 		set status='Completed'
 		where id=$1 and status='Confirmed'
-		returning id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at, expires_at`, id).
-		Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt, &b.ExpiresAt)
+		returning id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at`, id).
+		Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, getErr := r.getStored(ctx, id); getErr != nil {
 			return app.Booking{}, getErr
@@ -241,40 +176,9 @@ func (r *Repository) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// ExpirePending marks expired Pending bookings as Expired. It uses a Postgres
-// advisory lock so that when multiple replicas run the cleanup ticker, only one
-// performs the update per tick; the others observe lock contention and skip.
-// Returns (0, nil) when the lock could not be acquired.
-func (r *Repository) ExpirePending(ctx context.Context, now time.Time) (int64, error) {
-	conn, err := r.db.Acquire(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer conn.Release()
-
-	var acquired bool
-	if err := conn.QueryRow(ctx, `select pg_try_advisory_lock($1)`, LockExpirePendingBookings).Scan(&acquired); err != nil {
-		return 0, err
-	}
-	if !acquired {
-		return 0, nil
-	}
-	defer func() {
-		if _, unlockErr := conn.Exec(ctx, `select pg_advisory_unlock($1)`, LockExpirePendingBookings); unlockErr != nil {
-			correlation.Logger(ctx).WarnContext(ctx, "unlock expire pending advisory lock", "error", unlockErr)
-		}
-	}()
-
-	tag, err := conn.Exec(ctx, `update bookings set status='Expired' where status='Pending' and expires_at <= $1`, now)
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
-}
-
 func (r *Repository) getStored(ctx context.Context, id uuid.UUID) (app.StoredBooking, error) {
 	var b app.StoredBooking
-	row := r.db.QueryRow(ctx, `select id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at, expires_at from bookings where id=$1`, id)
+	row := r.db.QueryRow(ctx, `select id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at from bookings where id=$1`, id)
 	if err := scanBooking(row, &b); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return app.StoredBooking{}, app.ErrNotFound
@@ -306,7 +210,7 @@ type bookingScanner interface {
 }
 
 func scanBooking(row bookingScanner, b *app.StoredBooking) error {
-	return row.Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt, &b.ExpiresAt)
+	return row.Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt)
 }
 
 func isFKViolation(err error) bool {

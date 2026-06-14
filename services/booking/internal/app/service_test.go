@@ -170,6 +170,51 @@ func TestOnGuestsValidatedDelegatesToAdvance(t *testing.T) {
 	}
 }
 
+func TestOnGuestValidationFailedDelegatesToCancellation(t *testing.T) {
+	bookingID := uuid.New()
+	sr := &fakeSagaRepo{
+		saga:    Saga{State: SagaValidatingGuests, BookingID: bookingID},
+		booking: sampleBooking(),
+	}
+	sr.booking.ID = bookingID
+	m, _ := NewMetrics()
+	svc := NewService(&fakeBookingCreator{}, sr, fakeHotelClient{}, fixedClock, m)
+
+	err := svc.OnGuestValidationFailed(context.Background(), contract.GuestValidationFailed{
+		BookingID:       bookingID.String(),
+		MissingGuestIDs: []string{uuid.NewString()},
+	})
+	if err != nil {
+		t.Fatalf("OnGuestValidationFailed error = %v", err)
+	}
+	if sr.lastStep.NextState != SagaCancelled {
+		t.Fatalf("next state = %v, want Cancelled", sr.lastStep.NextState)
+	}
+}
+
+func TestOnRoomReservationFailedDelegatesToCancellation(t *testing.T) {
+	bookingID := uuid.New()
+	sr := &fakeSagaRepo{
+		saga:    Saga{State: SagaReservingRoom, BookingID: bookingID},
+		booking: sampleBooking(),
+	}
+	sr.booking.ID = bookingID
+	m, _ := NewMetrics()
+	svc := NewService(&fakeBookingCreator{}, sr, fakeHotelClient{}, fixedClock, m)
+
+	err := svc.OnRoomReservationFailed(context.Background(), contract.RoomReservationFailed{
+		BookingID: bookingID.String(),
+		Code:      "room_unavailable",
+		Message:   "room already reserved",
+	})
+	if err != nil {
+		t.Fatalf("OnRoomReservationFailed error = %v", err)
+	}
+	if sr.lastStep.NextState != SagaCancelled {
+		t.Fatalf("next state = %v, want Cancelled", sr.lastStep.NextState)
+	}
+}
+
 type fakeBookingCreator struct {
 	overlap         bool
 	createdGuestIDs []uuid.UUID
@@ -187,7 +232,7 @@ func (f *fakeBookingCreator) GetWithSaga(context.Context, uuid.UUID) (Booking, *
 	return Booking{}, nil, nil
 }
 
-func (f *fakeBookingCreator) HasActiveOverlap(context.Context, uuid.UUID, time.Time, time.Time, time.Time) (bool, error) {
+func (f *fakeBookingCreator) HasActiveOverlap(context.Context, uuid.UUID, time.Time, time.Time) (bool, error) {
 	return f.overlap, nil
 }
 

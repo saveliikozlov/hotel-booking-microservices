@@ -78,15 +78,26 @@ func TestCreateReturns202WithLocation(t *testing.T) {
 	}
 	if corr := rec.Header().Get("X-Correlation-Id"); corr == "" {
 		t.Fatal("X-Correlation-Id header missing")
+	} else {
+		var result struct {
+			CorrelationID string `json:"correlationId"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&result); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		if result.CorrelationID != corr {
+			t.Fatalf("body correlationId = %q, want header value %q", result.CorrelationID, corr)
+		}
 	}
 }
 
 func TestGetReturnsSagaView(t *testing.T) {
 	bookingID := uuid.New()
 	sagaState := app.SagaReservingRoom
+	reason := "room_unavailable: room already reserved"
 	svc := &fakeService{
 		getViewResult:     app.Booking{ID: bookingID, Status: app.StatusPending},
-		getViewSagaResult: &app.SagaView{State: sagaState, CorrelationID: "corr-1"},
+		getViewSagaResult: &app.SagaView{State: sagaState, CorrelationID: "corr-1", FailureReason: &reason},
 	}
 	router := NewRouter(svc)
 
@@ -98,8 +109,9 @@ func TestGetReturnsSagaView(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
+	bodyBytes := rec.Body.Bytes()
 	var result BookingView
-	if err := json.NewDecoder(rec.Body).Decode(&result); err != nil {
+	if err := json.Unmarshal(bodyBytes, &result); err != nil {
 		t.Fatalf("decode body: %v", err)
 	}
 	if result.Saga == nil {
@@ -107,6 +119,9 @@ func TestGetReturnsSagaView(t *testing.T) {
 	}
 	if result.Saga.State != sagaState {
 		t.Fatalf("saga.state = %q, want %q", result.Saga.State, sagaState)
+	}
+	if !strings.Contains(string(bodyBytes), `"cancellationReason":"room_unavailable: room already reserved"`) {
+		t.Fatalf("body does not expose cancellationReason: %s", bodyBytes)
 	}
 }
 
@@ -143,7 +158,7 @@ func (f *fakeStore) Get(context.Context, uuid.UUID) (app.Booking, error) {
 func (f *fakeStore) GetWithSaga(context.Context, uuid.UUID) (app.Booking, *app.SagaView, error) {
 	return app.Booking{}, nil, nil
 }
-func (f *fakeStore) HasActiveOverlap(context.Context, uuid.UUID, time.Time, time.Time, time.Time) (bool, error) {
+func (f *fakeStore) HasActiveOverlap(context.Context, uuid.UUID, time.Time, time.Time) (bool, error) {
 	return false, nil
 }
 func (f *fakeStore) CreatePendingSaga(context.Context, uuid.UUID, time.Time, time.Time, int, []uuid.UUID, bool, time.Time) (app.Booking, error) {

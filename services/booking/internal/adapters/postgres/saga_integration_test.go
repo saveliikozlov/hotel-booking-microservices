@@ -158,3 +158,41 @@ func TestRepositoryAdvanceDrivesSagaToCompleted(t *testing.T) {
 		t.Fatalf("state after no-op = %s, want Completed", stateAfter)
 	}
 }
+
+func TestRepositoryAdvancePersistsCancellationReason(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+	created, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-11-01"), mustDate(t, "2099-11-03"), 20000, []uuid.UUID{guestID}, false, now)
+	if err != nil {
+		t.Fatalf("CreatePendingSaga: %v", err)
+	}
+
+	reason := "guest_validation_failed: missing guest IDs"
+	cancelled := app.StatusCancelled
+	err = repo.Advance(ctx, created.ID, func(app.Saga, app.Booking) (app.SagaStep, bool, error) {
+		return app.SagaStep{
+			NextState:     app.SagaCancelled,
+			BookingStatus: &cancelled,
+			FailureReason: &reason,
+		}, true, nil
+	})
+	if err != nil {
+		t.Fatalf("Advance cancellation: %v", err)
+	}
+
+	booking, view, err := repo.GetWithSaga(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetWithSaga: %v", err)
+	}
+	if booking.Status != app.StatusCancelled {
+		t.Fatalf("booking status = %s, want Cancelled", booking.Status)
+	}
+	if view == nil || view.State != app.SagaCancelled || view.FailureReason == nil || *view.FailureReason != reason {
+		t.Fatalf("saga view = %+v", view)
+	}
+}

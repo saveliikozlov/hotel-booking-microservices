@@ -5,10 +5,6 @@ import (
 	"time"
 )
 
-const (
-	PendingBookingTTL = 5 * time.Minute
-)
-
 type Status string
 
 const (
@@ -21,7 +17,6 @@ const (
 
 var (
 	ErrInvalidTransition = errors.New("invalid booking status transition")
-	ErrExpiredPending    = errors.New("pending booking has expired")
 )
 
 func TotalPriceCents(pricePerNightCents int, nights int) int {
@@ -32,23 +27,11 @@ func Overlaps(existingIn, existingOut, requestIn, requestOut time.Time) bool {
 	return existingIn.Before(requestOut) && existingOut.After(requestIn)
 }
 
-func BlocksAvailability(status Status, expiresAt time.Time, now time.Time) bool {
+func BlocksAvailability(status Status) bool {
 	switch status {
-	case StatusConfirmed:
+	case StatusPending, StatusConfirmed:
 		return true
-	case StatusPending:
-		return expiresAt.After(now)
 	default:
 		return false
 	}
-}
-
-func CanConfirm(status Status, expiresAt time.Time, now time.Time) error {
-	if status != StatusPending {
-		return ErrInvalidTransition
-	}
-	if !expiresAt.After(now) {
-		return ErrExpiredPending
-	}
-	return nil
 }
