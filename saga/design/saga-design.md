@@ -7,37 +7,86 @@ Notification services using RabbitMQ and Transactional Outbox messages only.
 The client receives a pending booking immediately and can query its state while
 the saga runs.
 
-## Recommended Architecture
+## Architecture: Orchestration
 
-Use orchestration, with `booking-service` acting as coordinator and owner of the
-saga state. This is the recommended architecture because booking lifecycle is
-the business operation being coordinated, the assignment requires queryable
-in-flight state, and compensation order must be explicit. Dev B owns the final
-orchestration-versus-choreography justification and sequence diagrams.
+We use **orchestration**: `booking-service` is the central coordinator and the
+single owner of saga state (`booking_sagas`). It sends commands, waits for reply
+events, and decides the next step or the compensation path.
+
+We chose orchestration over choreography for four reasons:
+
+1. **Queryable in-flight state.** The assignment requires the saga's current
+   state to be queryable by a correlation ID. With orchestration the whole state
+   machine lives in one table in one service, so `GET /api/bookings/{id}` reads
+   it directly. In choreography the state is implicit and scattered across each
+   service's local status, so reconstructing "where is this saga right now"
+   means querying several services — exactly the synchronous cross-service read
+   the assignment forbids.
+2. **Explicit, ordered compensation.** Compensation must fire in reverse order of
+   completed compensable steps. A coordinator that knows which steps have
+   completed can drive that order deterministically. In choreography each service
+   would have to know its predecessors to unwind correctly, which couples the
+   participants and makes the pivot rule hard to enforce.
+3. **The booking lifecycle *is* the business operation.** Booking already owns
+   the aggregate (`bookings`) whose status the client cares about (`Pending`,
+   `Cancelling`, `Confirmed`, `Cancelled`). Putting the coordinator there keeps
+   the aggregate status and the saga status in one transactional boundary.
+4. **A clear pivot.** The pre-pivot-compensate / post-pivot-retry distinction is
+   a single branch in the coordinator. Choreography would spread that decision
+   across the participants.
+
+The trade-off is that the coordinator is a focal point of coordination logic;
+we accept it because the participants (guest, hotel, notification) stay simple —
+each only reacts to one command and replies with one event.
 
 No saga handler performs a synchronous HTTP or gRPC read from another service.
 Every command contains all request data needed by its receiver, and every
-receiver decides using only its local database.
+receiver decides using only its local database, then replies with an event.
+
+Booking creation, which runs *before* the saga starts, does perform one
+synchronous read: `POST /api/bookings` looks up the room from `hotel-service`
+to confirm it exists, check capacity, and obtain its price. This is reference
+data, not contended reservation state, so reading it synchronously carries no
+consistency risk, and it lets the client get immediate feedback for a bad room
+or an over-capacity request instead of accepting a booking that is doomed to
+compensate. Once the saga begins, no step reads peer state synchronously.
+
+The flows are illustrated in two sequence diagrams under `saga/design/`
+(`.mmd` sources next to the rendered `.png`):
+
+- `saga-happy-path.png` — successful flow across all four services.
+- `saga-compensation-path.png` — `forceConfirmationFailure` triggers
+  compensation, releasing the reserved room in reverse order.
 
 ## Services and State
 
 | Service                | Owned state                 | Saga responsibility                                                                          |
 |------------------------|-----------------------------|----------------------------------------------------------------------------------------------|
-| `booking-service`      | `bookings`, `booking_sagas` | Start and coordinate saga; expose state; confirm, cancel, or mark booking as cancelling      |
+| `booking-service`      | `bookings`, `booking_sagas` | Look up room and compute price at creation; start and coordinate saga; expose state; confirm, cancel, or mark booking as cancelling |
 | `guest-service`        | Guest profiles              | Validate all requested guest IDs locally                                                     |
-| `hotel-service`        | Rooms, `room_reservations`  | Check room existence, capacity, dates, and overlap; reserve or release room; calculate price |
+| `hotel-service`        | Rooms, `room_reservations`  | Check room existence, capacity, dates, and overlap; reserve or release room                  |
 | `notification-service` | `processed_messages`        | Simulate customer confirmation delivery with retry and DLQ handling                          |
 
-`booking_sagas.correlation_id` is the saga key. It is generated by the existing
-HTTP correlation middleware when the client does not supply
-`X-Correlation-Id`, returned to the client, persisted in every Outbox message,
-and propagated through every command, event, log, and trace.
+`booking_id` is the functional saga key: every command and event carries it,
+and the coordinator loads the saga state by it. `correlation_id` is the
+observability key — it is generated by the existing HTTP correlation middleware
+when the client does not supply `X-Correlation-Id`, returned to the client,
+persisted on the saga row and in every Outbox message, and propagated through
+every command, event, log, and trace. We key the saga by `booking_id` rather
+than `correlation_id` because `correlation_id` is client-suppliable and
+fundamentally a trace identifier, not a guaranteed-unique business key, whereas
+`booking_id` is server-generated, unique, and one-to-one with the aggregate
+that owns the saga.
 
 ## Client Contract
 
-`POST /api/bookings` returns `202 Accepted` after atomically writing:
+`POST /api/bookings` first looks up the room synchronously from `hotel-service`
+(existence, capacity, price). A non-existent room returns `404` and an
+over-capacity request returns `400`, before any booking is created. On success
+it returns `202 Accepted` after atomically writing:
 
-1. A booking with status `Pending` and `totalPriceCents: null`.
+1. A booking with status `Pending` and `totalPriceCents` already set from the
+   room price (the room is known at this point, so the price is not deferred).
 2. A `booking_sagas` row in state `ValidatingGuests`.
 3. A `ValidateGuests` command in the Booking Outbox.
 
@@ -59,8 +108,12 @@ retries and DLQ handling expose stuck work for recovery.
 
 1. **Create pending booking** - owned by `booking-service`.
    - Trigger: `POST /api/bookings`.
-   - Local transaction: create `Pending` booking, create saga state, and enqueue
-     `ValidateGuests` in the Outbox.
+   - Synchronous pre-step: look up the room from `hotel-service` to confirm it
+     exists, check capacity against the guest count, and compute the total
+     price. Reject bad rooms (`404`) or over-capacity requests (`400`) here.
+   - Local transaction: create `Pending` booking with the computed
+     `totalPriceCents`, create saga state, and enqueue `ValidateGuests` in the
+     Outbox.
 2. **Validate guests** - owned by `guest-service`.
    - Trigger: `ValidateGuests` command containing booking ID, guest IDs, and
      correlation ID.
@@ -69,13 +122,14 @@ retries and DLQ handling expose stuck work for recovery.
 3. **Reserve room** - owned by `hotel-service`.
    - Trigger: `ReserveRoom` command after `GuestsValidated`. It contains booking
      ID, room ID, check-in/check-out dates, guest count, and correlation ID.
-   - Local transaction: validate room existence and capacity, reject overlapping
-     active reservations, calculate price, create a `Reserved` reservation, and
-     enqueue `RoomReserved`. Failure emits `RoomReservationFailed` with
+   - Local transaction: re-validate room existence and capacity on Hotel's own
+     data, reject overlapping active reservations, create a `Reserved`
+     reservation, and enqueue `RoomReserved`. Price is not recomputed here — it
+     was set at creation. Failure emits `RoomReservationFailed` with
      `RoomNotFound`, `CapacityExceeded`, or `DatesUnavailable`.
 4. **Confirm booking** - owned by `booking-service` and is the **pivot**.
-   - Trigger: `RoomReserved`, carrying reservation ID and total price.
-   - Local transaction: store `totalPriceCents`, change booking from `Pending`
+   - Trigger: `RoomReserved`, carrying the reservation ID.
+   - Local transaction: record the reservation ID, change booking from `Pending`
      to `Confirmed`, advance saga state, and enqueue `BookingConfirmed`.
 5. **Send confirmation notification** - owned by `notification-service`.
    - Trigger: `BookingConfirmed`.
@@ -174,7 +228,7 @@ Every message has a controlled message ID, `correlation_id`, `traceparent`,
 | `GuestsValidated`       | Guest        | Booking      | booking ID, guest count                            |
 | `GuestValidationFailed` | Guest        | Booking      | booking ID, missing guest IDs                      |
 | `ReserveRoom`           | Booking      | Hotel        | booking ID, room ID, dates, guest count            |
-| `RoomReserved`          | Hotel        | Booking      | booking ID, reservation ID, total price            |
+| `RoomReserved`          | Hotel        | Booking      | booking ID, reservation ID                         |
 | `RoomReservationFailed` | Hotel        | Booking      | booking ID, failure code/message                   |
 | `ReleaseRoom`           | Booking      | Hotel        | booking ID, reservation ID, reason                 |
 | `RoomReleased`          | Hotel        | Booking      | booking ID, reservation ID                         |
