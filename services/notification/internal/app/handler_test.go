@@ -15,8 +15,8 @@ import (
 func TestHandlerHandleLogsConsumedEventWithCorrelationID(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-	store := &recordingStore{}
-	handler := app.NewHandler(store, logger)
+	publisher := &recordingPublisher{}
+	handler := app.NewHandler(publisher, logger)
 
 	event := contract.BookingConfirmed{
 		BookingID:       "booking-1",
@@ -33,16 +33,16 @@ func TestHandlerHandleLogsConsumedEventWithCorrelationID(t *testing.T) {
 			t.Errorf("log output %q should mention %q", logged, want)
 		}
 	}
-	if store.event.BookingID != "booking-1" {
-		t.Fatalf("stored event = %+v", store.event)
+	if publisher.bookingID != "booking-1" {
+		t.Fatalf("published booking ID = %q", publisher.bookingID)
 	}
 }
 
-type recordingStore struct {
-	event contract.BookingConfirmed
+type recordingPublisher struct {
+	bookingID string
 }
 
-func (s *recordingStore) DeliverConfirmation(_ context.Context, event contract.BookingConfirmed) error {
-	s.event = event
+func (p *recordingPublisher) PublishNotificationSent(_ context.Context, bookingID string) error {
+	p.bookingID = bookingID
 	return nil
 }

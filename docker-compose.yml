@@ -47,22 +47,6 @@ services:
       timeout: 5s
       retries: 10
 
-  notification-postgres:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_USER: notification
-      POSTGRES_PASSWORD: notification
-      POSTGRES_DB: notification
-    ports:
-      - "5434:5432"
-    volumes:
-      - notification_postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U notification -d notification"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
     ports:
@@ -116,18 +100,6 @@ services:
     environment:
       RUN_MIGRATIONS_ONLY: "true"
       DATABASE_URL: postgres://guest:guest@guest-postgres:5432/guest?sslmode=disable
-    restart: "no"
-
-  notification-migrate:
-    build:
-      context: .
-      dockerfile: services/notification/Dockerfile
-    depends_on:
-      notification-postgres:
-        condition: service_healthy
-    environment:
-      RUN_MIGRATIONS_ONLY: "true"
-      DATABASE_URL: postgres://notification:notification@notification-postgres:5432/notification?sslmode=disable
     restart: "no"
 
   topology-migrator:
@@ -249,15 +221,12 @@ services:
       context: .
       dockerfile: services/notification/Dockerfile
     depends_on:
-      notification-migrate:
-        condition: service_completed_successfully
       topology-migrator:
         condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
     environment:
       PORT: "5004"
-      DATABASE_URL: postgres://notification:notification@notification-postgres:5432/notification?sslmode=disable
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: "5672"
       RABBITMQ_USER: guest
@@ -277,4 +246,3 @@ volumes:
   hotel_postgres_data:
   booking_postgres_data:
   guest_postgres_data:
-  notification_postgres_data:

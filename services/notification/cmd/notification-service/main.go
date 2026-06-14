@@ -11,13 +11,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/notification/internal/adapters/postgres"
 	notificationrabbit "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/notification/internal/adapters/rabbitmq"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/notification/internal/app"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/notification/internal/migrate"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/notification/internal/outbox"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/config"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/db"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 
 	"github.com/go-chi/chi/v5"
@@ -34,19 +30,6 @@ func main() {
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
-	if os.Getenv("RUN_MIGRATIONS_ONLY") == "true" {
-		databaseURL := os.Getenv("DATABASE_URL")
-		if databaseURL == "" {
-			logger.Error("DATABASE_URL is required")
-			os.Exit(1)
-		}
-		if err := migrate.Run(databaseURL); err != nil {
-			logger.Error("migration failed", "error", err)
-			os.Exit(1)
-		}
-		logger.Info("migrations applied")
-		return
-	}
 
 	cfg, err := config.LoadNotification()
 	if err != nil {
@@ -103,15 +86,6 @@ func main() {
 		}()
 		otel.SetTracerProvider(tp)
 	}
-	connectCtx, cancelConnect := context.WithTimeout(ctx, 10*time.Second)
-	pool, err := db.Connect(connectCtx, cfg.DatabaseURL)
-	cancelConnect()
-	if err != nil {
-		logger.Error("database connect", "error", err)
-		os.Exit(1)
-	}
-	defer pool.Close()
-
 	rabbitURI, err := amqpURIFromConfig(cfg)
 	if err != nil {
 		logger.Error("rabbitmq config error", "error", err)
@@ -130,10 +104,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	repo := postgres.NewRepository(pool)
-	handler := app.NewHandler(repo, logger)
+	publisher := notificationrabbit.NewPublisher(rabbitConn)
+	handler := app.NewHandler(publisher, logger)
 	consumer := notificationrabbit.NewConsumer(rabbitConn, handler, cfg.NotificationMaxRetries, logger, metrics)
-	outboxDone := outbox.StartPublisher(ctx, repo, notificationrabbit.NewPublisher(rabbitConn), 5*time.Second, 10)
 	consumerDone := make(chan struct{})
 	go func() {
 		defer close(consumerDone)
@@ -167,7 +140,6 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("shutdown error", "error", err)
 	}
-	<-outboxDone
 	<-consumerDone
 }
 

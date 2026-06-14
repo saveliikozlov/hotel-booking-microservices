@@ -57,7 +57,6 @@ func TestLoadBookingRabbitMQFromEnv(t *testing.T) {
 }
 
 func TestLoadNotificationDefaults(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://notification:notification@localhost/notification")
 	cfg, err := config.LoadNotification()
 	if err != nil {
 		t.Fatalf("LoadNotification: %v", err)
@@ -75,7 +74,6 @@ func TestLoadNotificationDefaults(t *testing.T) {
 }
 
 func TestLoadNotificationReadsEnv(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://notification:notification@localhost/notification")
 	t.Setenv("PORT", "5004")
 	t.Setenv("RABBITMQ_HOST", "rabbit.example")
 	t.Setenv("OTEL_ENDPOINT", "otel:4317")
@@ -100,7 +98,6 @@ func TestLoadNotificationReadsEnv(t *testing.T) {
 }
 
 func TestLoadNotificationRejectsInvalidMaxRetries(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://notification:notification@localhost/notification")
 	t.Setenv("NOTIFICATION_MAX_RETRIES", "zero")
 
 	_, err := config.LoadNotification()

@@ -3,7 +3,8 @@
 ## Goal
 
 Create and confirm a hotel booking across Booking, Guest, Hotel, and
-Notification services using RabbitMQ and Transactional Outbox messages only.
+Notification services using RabbitMQ. Stateful services use Transactional
+Outbox; stateless Notification uses publisher confirms before acknowledging.
 The client receives a pending booking immediately and can query its state while
 the saga runs.
 
@@ -65,7 +66,7 @@ The flows are illustrated in two sequence diagrams under `saga/design/`
 | `booking-service`      | `bookings`, `booking_sagas` | Look up room and compute price at creation; start and coordinate saga; expose state; confirm, cancel, or mark booking as cancelling |
 | `guest-service`        | Guest profiles              | Validate all requested guest IDs locally                                                     |
 | `hotel-service`        | Rooms, `room_reservations`  | Check room existence, capacity, dates, and overlap; reserve or release room                  |
-| `notification-service` | `processed_messages`        | Simulate customer confirmation delivery with retry and DLQ handling                          |
+| `notification-service` | None                         | Stateless delivery; publish confirmed reply before ACK; retry and DLQ on failure              |
 
 `booking_id` is the functional saga key: every command and event carries it,
 and the coordinator loads the saga state by it. `correlation_id` is the
@@ -133,10 +134,10 @@ retries and DLQ handling expose stuck work for recovery.
      to `Confirmed`, advance saga state, and enqueue `BookingConfirmed`.
 5. **Send confirmation notification** - owned by `notification-service`.
    - Trigger: `BookingConfirmed`.
-   - Local action: simulate customer confirmation delivery and log it exactly
-     once. Success emits `NotificationSent`. After retry exhaustion, the service
-     records a `NotificationFailed` event in its Outbox and dead-letters the
-     original delivery.
+   - Local action: simulate customer confirmation delivery and log it. Publish
+     `NotificationSent` directly with RabbitMQ publisher confirms, then ACK the
+     original command. Delivery or reply-publication failures retry; after
+     exhaustion, the original command is dead-lettered.
 6. **Complete saga** - owned by `booking-service`.
    - Trigger: `NotificationSent`.
    - Local transaction: change saga state to `Completed`.
@@ -167,7 +168,7 @@ must retry rather than compensate.
 | Guest validation                                 | Pending booking only                | Set booking directly to `Cancelled`; record missing guest failure in saga                                                                                               | Saga `Cancelled`, outcome `compensated`   |
 | Room reservation before a reservation is created | Pending booking only                | Set booking directly to `Cancelled`; record hotel failure code in saga                                                                                                  | Saga `Cancelled`, outcome `compensated`   |
 | Booking confirmation after room reservation      | Pending booking and reserved room   | Set booking to `Cancelling`; send `ReleaseRoom`; after `RoomReleased`, set booking and saga to `Cancelled`                                                              | Room is `Released`, outcome `compensated` |
-| Notification after pivot                         | Confirmed booking and reserved room | Retry notification; on exhaustion emit `NotificationFailed`, dead-letter the original message, keep booking confirmed, and mark saga `CompletedWithNotificationFailure` | No compensation, outcome metric `failed`  |
+| Notification after pivot                         | Confirmed booking and reserved room | Retry notification/reply publication; on exhaustion dead-letter `BookingConfirmed`, keep booking confirmed, and leave saga `SendingNotification` for operator replay | No compensation; operator replays DLQ     |
 
 `ReleaseRoom` is a new hotel business transaction, not a database rollback or
 row deletion. It changes the reservation from `Reserved` to `Released` and
@@ -208,7 +209,7 @@ ReservingRoom -> Compensating -> Cancelled
 Post-pivot delivery failure:
 
 ```text
-SendingNotification -> CompletedWithNotificationFailure
+SendingNotification (until DLQ replay succeeds)
 ```
 
 Booking client-facing states are `Pending`, `Cancelling`, `Confirmed`, and
@@ -233,17 +234,23 @@ Every message has a controlled message ID, `correlation_id`, `traceparent`,
 | `RoomReleased`          | Hotel        | Booking      | booking ID, reservation ID                         |
 | `BookingConfirmed`      | Booking      | Notification | booking ID, room ID, dates, guest IDs, total price |
 | `NotificationSent`      | Notification | Booking      | booking ID                                         |
-| `NotificationFailed`    | Notification | Booking      | booking ID, failure code/message                   |
+| `NotificationFailed`    | Reserved     | Booking      | future durable-notification failure event          |
 
-All producers write messages through their Transactional Outbox. All forward
-and compensation consumers use `processed_messages`; the dedup record and local
-business write commit in the same database transaction.
+All stateful producers write messages through their Transactional Outbox.
+Notification has no database or local business transaction, so it publishes
+`NotificationSent` directly with RabbitMQ publisher confirms and ACKs the input
+only after the broker confirms the reply. Stateful forward and compensation
+consumers use `processed_messages`; the dedup record and local business write
+commit in the same database transaction.
 
 ## Non-Compensatable Action
 
 Sending a customer notification cannot be undone reliably. It is placed after
-the pivot and treated as retriable. Retry exhaustion atomically records a
-`NotificationFailed` Outbox event before the original delivery is moved to the
-DLQ. The coordinator then marks the saga `CompletedWithNotificationFailure`;
-the confirmed booking and room reservation remain unchanged for operator
-replay.
+the pivot and treated as retriable. Notification is stateless because no
+Notification database is provisioned. It directly publishes `NotificationSent`
+with publisher confirms and ACKs `BookingConfirmed` only after confirmation.
+On retry exhaustion, `BookingConfirmed` moves to the DLQ; the booking and room
+remain confirmed and the saga stays `SendingNotification` until operator replay.
+There is a crash window after reply publication but before input ACK, so delivery
+may repeat; this limitation is documented instead of claiming exactly-once
+notification delivery.
