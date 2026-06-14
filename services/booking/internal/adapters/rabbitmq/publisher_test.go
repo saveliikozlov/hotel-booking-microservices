@@ -83,6 +83,29 @@ func TestBuildPublishingInjectsActiveTraceparent(t *testing.T) {
 	}
 }
 
+func TestBuildPublishingUsesMessageRoutingMetadata(t *testing.T) {
+	id := uuid.New()
+	corr := "corr-123"
+	msg := app.OutboxMessage{
+		ID:            id,
+		EventType:     contract.EventReserveRoom,
+		Exchange:      contract.SagaExchange,
+		RoutingKey:    contract.EventReserveRoom,
+		Payload:       []byte(`{"bookingId":"x"}`),
+		CorrelationID: &corr,
+	}
+	pub := buildPublishing(context.Background(), msg)
+	if pub.MessageId != id.String() {
+		t.Fatalf("MessageId = %q", pub.MessageId)
+	}
+	if pub.Headers[contract.HeaderEventType] != contract.EventReserveRoom {
+		t.Fatalf("event_type header = %v", pub.Headers[contract.HeaderEventType])
+	}
+	if pub.Headers[contract.HeaderCorrelationID] != corr {
+		t.Fatalf("correlation header = %v", pub.Headers[contract.HeaderCorrelationID])
+	}
+}
+
 func contextWithSpanContext() context.Context {
 	traceID := trace.TraceID{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16}
 	spanID := trace.SpanID{0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28}

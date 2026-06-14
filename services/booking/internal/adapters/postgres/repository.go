@@ -2,14 +2,12 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
 	"github.com/google/uuid"
@@ -99,104 +97,6 @@ func (r *Repository) HasActiveOverlap(ctx context.Context, roomID uuid.UUID, che
 			  and (status = 'Confirmed' or (status = 'Pending' and expires_at > $4))
 		)`, roomID, checkIn, checkOut, now).Scan(&exists)
 	return exists, err
-}
-
-func (r *Repository) CreatePending(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, now time.Time) (app.Booking, error) {
-	// Truncate to µs so in-memory timestamps match what Postgres stores.
-	now = now.Truncate(time.Microsecond)
-
-	tx, err := r.db.Begin(ctx)
-	if err != nil {
-		return app.Booking{}, err
-	}
-	defer func() {
-		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-			correlation.Logger(ctx).WarnContext(ctx, "rollback create pending transaction", "error", rollbackErr)
-		}
-	}()
-
-	// Serialize concurrent CreatePending calls for the same room so the
-	// overlap check + insert cannot race. Rooms are owned by hotel-service,
-	// so booking-service uses a transaction-scoped advisory lock.
-	if _, err = tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, roomID.String()); err != nil {
-		return app.Booking{}, err
-	}
-
-	var overlap bool
-	err = tx.QueryRow(ctx, `
-		select exists (
-			select 1 from bookings
-			where room_id=$1
-			  and check_in_date < $3
-			  and check_out_date > $2
-			  and (status = 'Confirmed' or (status = 'Pending' and expires_at > $4))
-		)`, roomID, checkIn, checkOut, now).Scan(&overlap)
-	if err != nil {
-		return app.Booking{}, err
-	}
-	if overlap {
-		return app.Booking{}, app.ErrConflict
-	}
-
-	id := uuid.New()
-	expiresAt := now.Add(app.PendingBookingTTL)
-	_, err = tx.Exec(ctx, `
-		insert into bookings (id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at, expires_at)
-		values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		id, roomID, checkIn, checkOut, app.StatusPending, totalPriceCents, now, expiresAt)
-	if err != nil {
-		return app.Booking{}, err
-	}
-	guestIDsCopy := make([]uuid.UUID, len(guestIDs))
-	for i, guestID := range guestIDs {
-		_, err = tx.Exec(ctx, `insert into booking_guests (id, booking_id, guest_id) values ($1,$2,$3)`, uuid.New(), id, guestID)
-		if err != nil {
-			return app.Booking{}, err
-		}
-		guestIDsCopy[i] = guestID
-	}
-	payload, err := bookingCreatedPayload(id, roomID, checkIn, checkOut, totalPriceCents, guestIDsCopy, now)
-	if err != nil {
-		return app.Booking{}, err
-	}
-	if _, err = tx.Exec(ctx, `
-		insert into outbox (id, event_type, payload, created_at, traceparent, correlation_id)
-		values ($1, $2, $3::jsonb, $4, $5, $6)`,
-		uuid.New(), contract.EventType, payload, now, traceparentFromContext(ctx), nullableString(correlation.IDFromContext(ctx))); err != nil {
-		return app.Booking{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return app.Booking{}, err
-	}
-	stored := app.StoredBooking{
-		ID:              id,
-		RoomID:          roomID,
-		CheckInDate:     checkIn,
-		CheckOutDate:    checkOut,
-		Status:          app.StatusPending,
-		TotalPriceCents: totalPriceCents,
-		CreatedAt:       now,
-		ExpiresAt:       expiresAt,
-		GuestIDs:        guestIDsCopy,
-	}
-	return stored.Public(), nil
-}
-
-func bookingCreatedPayload(id, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, createdAt time.Time) ([]byte, error) {
-	guestTexts := make([]string, len(guestIDs))
-	for i, guestID := range guestIDs {
-		guestTexts[i] = guestID.String()
-	}
-	return json.Marshal(contract.BookingCreated{
-		BookingID:       id.String(),
-		RoomID:          roomID.String(),
-		GuestIDs:        guestTexts,
-		CheckInDate:     daterange.Format(checkIn),
-		CheckOutDate:    daterange.Format(checkOut),
-		Status:          string(app.StatusPending),
-		TotalPriceCents: totalPriceCents,
-		CreatedAt:       createdAt,
-	})
 }
 
 func traceparentFromContext(ctx context.Context) *string {

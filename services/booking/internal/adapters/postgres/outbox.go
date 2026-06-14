@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel/propagation"
 )
@@ -25,7 +27,7 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 	}()
 
 	rows, err := tx.Query(ctx, `
-		select id, event_type, payload, traceparent, correlation_id
+		select id, event_type, exchange, routing_key, payload, traceparent, correlation_id
 		from outbox
 		where published_at is null
 		  and retry_count < 10
@@ -39,7 +41,7 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 	var batch []app.OutboxMessage
 	for rows.Next() {
 		var m app.OutboxMessage
-		if scanErr := rows.Scan(&m.ID, &m.EventType, &m.Payload, &m.Traceparent, &m.CorrelationID); scanErr != nil {
+		if scanErr := rows.Scan(&m.ID, &m.EventType, &m.Exchange, &m.RoutingKey, &m.Payload, &m.Traceparent, &m.CorrelationID); scanErr != nil {
 			rows.Close()
 			return 0, 0, scanErr
 		}
@@ -99,4 +101,23 @@ func publishingContext(ctx context.Context, msg app.OutboxMessage) context.Conte
 	return propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{
 		contract.HeaderTraceparent: *msg.Traceparent,
 	})
+}
+
+const (
+	sagaExchange                = contract.SagaExchange
+	contractEventValidateGuests = contract.EventValidateGuests
+)
+
+func insertOutboxTx(ctx context.Context, tx pgx.Tx, cmd app.OutboxCommand, now time.Time) error {
+	_, err := tx.Exec(ctx, `
+		insert into outbox (id, event_type, exchange, routing_key, payload, created_at, traceparent, correlation_id)
+		values ($1,$2,$3,$4,$5::jsonb,$6,$7,$8)`,
+		uuid.New(), cmd.EventType, cmd.Exchange, cmd.RoutingKey, cmd.Payload, now,
+		traceparentFromContext(ctx), nullableString(correlation.IDFromContext(ctx)))
+	return err
+}
+
+func mustValidateGuestsPayload(bookingID uuid.UUID, guestIDs []string) []byte {
+	payload, _ := json.Marshal(contract.ValidateGuests{BookingID: bookingID.String(), GuestIDs: guestIDs})
+	return payload
 }

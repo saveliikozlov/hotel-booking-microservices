@@ -34,7 +34,7 @@ func NewPublisher(conn *amqp.Connection) *Publisher {
 // per call keeps the adapter robust against transient channel errors at the low
 // volumes this outbox produces.
 func (p *Publisher) Publish(ctx context.Context, msg app.OutboxMessage) error {
-	ctx, span := otel.Tracer(tracerName).Start(ctx, "rabbitmq publish booking.created",
+	ctx, span := otel.Tracer(tracerName).Start(ctx, "rabbitmq publish "+msg.EventType,
 		trace.WithSpanKind(trace.SpanKindProducer),
 		trace.WithAttributes(publishAttributes(msg)...),
 	)
@@ -53,7 +53,7 @@ func (p *Publisher) Publish(ctx context.Context, msg app.OutboxMessage) error {
 	}
 
 	confirmation, err := ch.PublishWithDeferredConfirmWithContext(
-		ctx, contract.Exchange, contract.RoutingKey, false, false, buildPublishing(ctx, msg))
+		ctx, msg.Exchange, msg.RoutingKey, false, false, buildPublishing(ctx, msg))
 	if err != nil {
 		recordSpanError(span, err)
 		return fmt.Errorf("publish %s: %w", msg.ID, err)
@@ -90,8 +90,8 @@ func buildPublishing(ctx context.Context, msg app.OutboxMessage) amqp.Publishing
 func publishAttributes(msg app.OutboxMessage) []attribute.KeyValue {
 	attrs := []attribute.KeyValue{
 		attribute.String("messaging.system", "rabbitmq"),
-		attribute.String("messaging.destination.name", contract.Exchange),
-		attribute.String("messaging.rabbitmq.routing_key", contract.RoutingKey),
+		attribute.String("messaging.destination.name", msg.Exchange),
+		attribute.String("messaging.rabbitmq.routing_key", msg.RoutingKey),
 		attribute.String("messaging.message.id", msg.ID.String()),
 		attribute.String("messaging.operation", "publish"),
 	}
@@ -109,14 +109,14 @@ func recordSpanError(span trace.Span, err error) {
 type headerCarrier amqp.Table
 
 func (c headerCarrier) Get(key string) string {
-	value, ok := c[key]
-	if !ok {
+	switch v := c[key].(type) {
+	case string:
+		return v
+	case []byte:
+		return string(v)
+	default:
 		return ""
 	}
-	if s, ok := value.(string); ok {
-		return s
-	}
-	return ""
 }
 
 func (c headerCarrier) Set(key, value string) {

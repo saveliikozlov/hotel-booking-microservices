@@ -18,9 +18,6 @@ type Recorder interface {
 	AddFailed(ctx context.Context, n int64)
 }
 
-// StartPublisher starts a background goroutine that drains the outbox to the
-// broker on the given interval. It mirrors StartPendingCleanup: it returns a
-// done channel closed when the goroutine exits after ctx is cancelled.
 func StartPublisher(ctx context.Context, store Store, publisher app.OutboxPublisher, recorder Recorder, interval time.Duration, batchSize int) <-chan struct{} {
 	done := make(chan struct{})
 	ticker := time.NewTicker(interval)

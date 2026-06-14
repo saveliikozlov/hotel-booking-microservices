@@ -25,11 +25,6 @@ type HTTPHotelClient struct {
 	client  *http.Client
 }
 
-type HTTPGuestClient struct {
-	baseURL string
-	client  *http.Client
-}
-
 func newHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout: 5 * time.Second,
@@ -41,13 +36,6 @@ func newHTTPClient() *http.Client {
 
 func NewHTTPHotelClient(baseURL string) *HTTPHotelClient {
 	return &HTTPHotelClient{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		client:  newHTTPClient(),
-	}
-}
-
-func NewHTTPGuestClient(baseURL string) *HTTPGuestClient {
-	return &HTTPGuestClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		client:  newHTTPClient(),
 	}
@@ -83,40 +71,6 @@ func (c *HTTPHotelClient) GetRoom(ctx context.Context, id uuid.UUID) (app.RoomDe
 	}
 	var room app.RoomDetails
 	return room, json.NewDecoder(resp.Body).Decode(&room)
-}
-
-type existsRequest struct {
-	IDs []uuid.UUID `json:"ids"`
-}
-
-type existsResponse struct {
-	Missing []uuid.UUID `json:"missing"`
-}
-
-// MissingGuests calls POST /api/guests/exists and returns the subset of IDs
-// that do not exist. The endpoint is read-only so retries are safe.
-func (c *HTTPGuestClient) MissingGuests(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
-	body, err := json.Marshal(existsRequest{IDs: ids})
-	if err != nil {
-		return nil, err
-	}
-	resp, err := doWithRetry(ctx, c.client, http.MethodPost, c.baseURL+"/api/guests/exists", body)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if err := resp.Body.Close(); err != nil {
-			correlation.Logger(ctx).WarnContext(ctx, "close guest service response body", "error", err)
-		}
-	}()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("guest service returned %d", resp.StatusCode)
-	}
-	var result existsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, err
-	}
-	return result.Missing, nil
 }
 
 // doWithRetry issues a request with up to 3 attempts. It retries on network

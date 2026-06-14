@@ -11,6 +11,8 @@ import (
 type OutboxMessage struct {
 	ID            uuid.UUID
 	EventType     string
+	Exchange      string
+	RoutingKey    string
 	Payload       []byte
 	Traceparent   *string
 	CorrelationID *string

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
@@ -21,9 +22,8 @@ func TestServiceCreateRejectsCapacityBeforeGuestLookups(t *testing.T) {
 	guestIDs := []uuid.UUID{uuid.New(), uuid.New()}
 	repo := &fakeBookingCreator{}
 	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 1}}
-	guests := &countingGuestClient{missing: nil}
 	m, _ := NewMetrics()
-	svc := NewService(repo, hotel, guests, fixedClock, m)
+	svc := NewService(repo, &fakeSagaRepo{}, hotel, fixedClock, m)
 
 	_, err := svc.Create(context.Background(), CreateBookingArgs{
 		RoomID:       roomID,
@@ -35,9 +35,6 @@ func TestServiceCreateRejectsCapacityBeforeGuestLookups(t *testing.T) {
 	if !errors.Is(err, ErrGuestCapacityExceeded) {
 		t.Fatalf("error = %v, want ErrGuestCapacityExceeded", err)
 	}
-	if guests.calls != 0 {
-		t.Fatalf("guest calls = %d, want 0", guests.calls)
-	}
 }
 
 func TestServiceCreatePersistsPendingBooking(t *testing.T) {
@@ -45,9 +42,8 @@ func TestServiceCreatePersistsPendingBooking(t *testing.T) {
 	guestID := uuid.New()
 	repo := &fakeBookingCreator{}
 	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 2}}
-	guests := &countingGuestClient{missing: nil}
 	m, _ := NewMetrics()
-	svc := NewService(repo, hotel, guests, fixedClock, m)
+	svc := NewService(repo, &fakeSagaRepo{}, hotel, fixedClock, m)
 
 	created, err := svc.Create(context.Background(), CreateBookingArgs{
 		RoomID:       roomID,
@@ -71,9 +67,8 @@ func TestServiceAvailabilityReturnsNotFoundForUnknownRoom(t *testing.T) {
 	roomID := uuid.New()
 	repo := &fakeBookingCreator{}
 	hotel := fakeHotelClient{err: ErrNotFound}
-	guests := &countingGuestClient{missing: nil}
 	m, _ := NewMetrics()
-	svc := NewService(repo, hotel, guests, fixedClock, m)
+	svc := NewService(repo, &fakeSagaRepo{}, hotel, fixedClock, m)
 
 	_, err := svc.Availability(context.Background(), CheckAvailabilityArgs{
 		RoomID:       roomID,
@@ -90,9 +85,8 @@ func TestServiceAvailabilityReturnsUnavailableForOverlap(t *testing.T) {
 	roomID := uuid.New()
 	repo := &fakeBookingCreator{overlap: true}
 	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 2}}
-	guests := &countingGuestClient{missing: nil}
 	m, _ := NewMetrics()
-	svc := NewService(repo, hotel, guests, fixedClock, m)
+	svc := NewService(repo, &fakeSagaRepo{}, hotel, fixedClock, m)
 
 	result, err := svc.Availability(context.Background(), CheckAvailabilityArgs{
 		RoomID:       roomID,
@@ -105,6 +99,74 @@ func TestServiceAvailabilityReturnsUnavailableForOverlap(t *testing.T) {
 	}
 	if result.Available {
 		t.Fatal("available = true, want false")
+	}
+}
+
+func TestCreateStartsSagaWithoutGuestSyncRead(t *testing.T) {
+	roomID := uuid.New()
+	guestID := uuid.New()
+	repo := &fakeBookingCreator{}
+	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 2}}
+	m, _ := NewMetrics()
+	svc := NewService(repo, &fakeSagaRepo{}, hotel, fixedClock, m)
+
+	created, err := svc.Create(context.Background(), CreateBookingArgs{
+		RoomID:       roomID,
+		GuestIDs:     []uuid.UUID{guestID},
+		CheckInDate:  "2099-06-01",
+		CheckOutDate: "2099-06-03",
+	})
+	if err != nil {
+		t.Fatalf("Create error = %v", err)
+	}
+	if created.Status != StatusPending {
+		t.Fatalf("status = %v, want Pending", created.Status)
+	}
+	if created.TotalPriceCents != 20000 {
+		t.Fatalf("total = %d, want 20000 (10000/night * 2 nights)", created.TotalPriceCents)
+	}
+}
+
+func TestCreateRejectsOverCapacity(t *testing.T) {
+	roomID := uuid.New()
+	repo := &fakeBookingCreator{}
+	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 1}}
+	m, _ := NewMetrics()
+	svc := NewService(repo, &fakeSagaRepo{}, hotel, fixedClock, m)
+
+	_, err := svc.Create(context.Background(), CreateBookingArgs{
+		RoomID:       roomID,
+		GuestIDs:     []uuid.UUID{uuid.New(), uuid.New()},
+		CheckInDate:  "2099-06-01",
+		CheckOutDate: "2099-06-03",
+	})
+	if !errors.Is(err, ErrGuestCapacityExceeded) {
+		t.Fatalf("error = %v, want ErrGuestCapacityExceeded", err)
+	}
+}
+
+func TestOnGuestsValidatedDelegatesToAdvance(t *testing.T) {
+	bookingID := uuid.New()
+	sr := &fakeSagaRepo{
+		saga:    Saga{State: SagaValidatingGuests, BookingID: bookingID},
+		booking: sampleBooking(),
+	}
+	sr.booking.ID = bookingID
+	m, _ := NewMetrics()
+	svc := NewService(&fakeBookingCreator{}, sr, fakeHotelClient{}, fixedClock, m)
+
+	err := svc.OnGuestsValidated(context.Background(), contract.GuestsValidated{
+		BookingID:  bookingID.String(),
+		GuestCount: 1,
+	})
+	if err != nil {
+		t.Fatalf("OnGuestsValidated error = %v", err)
+	}
+	if sr.advancedID != bookingID {
+		t.Fatalf("advanced bookingID = %v, want %v", sr.advancedID, bookingID)
+	}
+	if sr.lastStep.NextState != SagaReservingRoom {
+		t.Fatalf("next state = %v, want ReservingRoom", sr.lastStep.NextState)
 	}
 }
 
@@ -121,11 +183,15 @@ func (f *fakeBookingCreator) Get(context.Context, uuid.UUID) (Booking, error) {
 	return Booking{}, nil
 }
 
+func (f *fakeBookingCreator) GetWithSaga(context.Context, uuid.UUID) (Booking, *SagaView, error) {
+	return Booking{}, nil, nil
+}
+
 func (f *fakeBookingCreator) HasActiveOverlap(context.Context, uuid.UUID, time.Time, time.Time, time.Time) (bool, error) {
 	return f.overlap, nil
 }
 
-func (f *fakeBookingCreator) CreatePending(_ context.Context, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, _ time.Time) (Booking, error) {
+func (f *fakeBookingCreator) CreatePendingSaga(_ context.Context, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, _ bool, _ time.Time) (Booking, error) {
 	f.createdGuestIDs = guestIDs
 	return Booking{
 		ID:              uuid.New(),
@@ -136,10 +202,6 @@ func (f *fakeBookingCreator) CreatePending(_ context.Context, roomID uuid.UUID, 
 		TotalPriceCents: totalPriceCents,
 		GuestIDs:        guestIDs,
 	}, nil
-}
-
-func (f *fakeBookingCreator) Confirm(context.Context, uuid.UUID, time.Time) (Booking, error) {
-	return Booking{}, nil
 }
 
 func (f *fakeBookingCreator) Cancel(context.Context, uuid.UUID, time.Time) (Booking, error) {
@@ -154,14 +216,18 @@ func (f *fakeBookingCreator) Delete(context.Context, uuid.UUID) error {
 	return nil
 }
 
-type countingGuestClient struct {
-	missing []uuid.UUID
-	calls   int
+type fakeSagaRepo struct {
+	saga       Saga
+	booking    Booking
+	advancedID uuid.UUID
+	lastStep   SagaStep
 }
 
-func (f *countingGuestClient) MissingGuests(_ context.Context, _ []uuid.UUID) ([]uuid.UUID, error) {
-	f.calls++
-	return f.missing, nil
+func (f *fakeSagaRepo) Advance(_ context.Context, bookingID uuid.UUID, decide func(Saga, Booking) (SagaStep, bool, error)) error {
+	f.advancedID = bookingID
+	step, _, err := decide(f.saga, f.booking)
+	f.lastStep = step
+	return err
 }
 
 type fakeHotelClient struct {
