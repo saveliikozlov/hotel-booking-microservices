@@ -7,24 +7,29 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	_ "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/docs/guest"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/adapters/postgres"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/adapters/rabbitmq"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/app/metrics"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/maintenance"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/migrate"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/observability"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/observability/correlation"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/outbox"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/guest/internal/transport/http"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/config"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/swagger"
 
 	"github.com/go-chi/chi/v5"
+	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
@@ -94,6 +99,36 @@ func main() {
 
 	repo := postgres.NewRepository(pool)
 	service := app.NewService(repo, guestMetrics)
+
+	rabbitPort, err := strconv.Atoi(cfg.RabbitMQPort)
+	if err != nil {
+		slog.ErrorContext(ctx, "invalid RABBITMQ_PORT", "value", cfg.RabbitMQPort, "error", err)
+		os.Exit(1)
+	}
+	rabbitConn, err := amqp.Dial(amqp.URI{
+		Scheme:   "amqp",
+		Host:     cfg.RabbitMQHost,
+		Port:     rabbitPort,
+		Username: cfg.RabbitMQUser,
+		Password: cfg.RabbitMQPassword,
+		Vhost:    cfg.RabbitMQVhost,
+	}.String())
+	if err != nil {
+		slog.ErrorContext(ctx, "rabbitmq connect", "error", err)
+		os.Exit(1)
+	}
+	defer func() { _ = rabbitConn.Close() }()
+
+	outboxDone := outbox.StartPublisher(ctx, repo, rabbitmq.NewPublisher(rabbitConn), 5*time.Second, 10)
+	sagaConsumer := rabbitmq.NewConsumer(rabbitConn, app.NewSagaHandler(repo), contract.MaxRetries, slog.Default())
+	consumerDone := make(chan struct{})
+	go func() {
+		defer close(consumerDone)
+		if err := sagaConsumer.Start(ctx); err != nil {
+			slog.ErrorContext(ctx, "guest saga consumer stopped", "error", err)
+		}
+	}()
+
 	transport.RegisterRoutes(router, transport.NewHandler(service))
 
 	srv := &http.Server{
@@ -120,6 +155,8 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.ErrorContext(shutdownCtx, "shutdown error", "error", err)
 	}
+	<-outboxDone
+	<-consumerDone
 }
 
 func isTraceable(r *http.Request) bool {
