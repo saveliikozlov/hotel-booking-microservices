@@ -41,6 +41,7 @@ type GuestConfig struct {
 
 type NotificationConfig struct {
 	Port         string
+	DatabaseURL  string
 	OtelEndpoint string
 
 	RabbitMQHost           string
@@ -116,8 +117,9 @@ func LoadNotification() (NotificationConfig, error) {
 	if err != nil {
 		return NotificationConfig{}, err
 	}
-	return NotificationConfig{
+	cfg := NotificationConfig{
 		Port:                   getenv("PORT", "8080"),
+		DatabaseURL:            os.Getenv("DATABASE_URL"),
 		OtelEndpoint:           os.Getenv("OTEL_ENDPOINT"),
 		NotificationMaxRetries: maxRetries,
 
@@ -126,7 +128,11 @@ func LoadNotification() (NotificationConfig, error) {
 		RabbitMQUser:     getenv("RABBITMQ_USER", "guest"),
 		RabbitMQPassword: getenv("RABBITMQ_PASSWORD", "guest"),
 		RabbitMQVhost:    getenv("RABBITMQ_VHOST", "/"),
-	}, nil
+	}
+	if cfg.DatabaseURL == "" {
+		return NotificationConfig{}, fmt.Errorf("DATABASE_URL is required")
+	}
+	return cfg, nil
 }
 
 func (c BookingConfig) Addr() string      { return fmt.Sprintf(":%s", c.Port) }
