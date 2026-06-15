@@ -201,6 +201,27 @@ func decideRoomReservationFailed(s Saga, _ Booking, ev contract.RoomReservationF
 	}, true, nil
 }
 
+func decideRoomReleased(s Saga, _ Booking, ev contract.RoomReleased) (SagaStep, bool, error) {
+	if s.State != SagaCompensating {
+		return SagaStep{}, false, nil
+	}
+	if s.ReservationID == nil {
+		return SagaStep{}, false, fmt.Errorf("compensating saga has no reservation ID")
+	}
+	releasedID, err := uuid.Parse(ev.ReservationID)
+	if err != nil {
+		return SagaStep{}, false, fmt.Errorf("invalid released reservation ID: %w", err)
+	}
+	if releasedID != *s.ReservationID {
+		return SagaStep{}, false, fmt.Errorf("released reservation %s does not match saga reservation %s", releasedID, *s.ReservationID)
+	}
+	cancelled := StatusCancelled
+	return SagaStep{
+		NextState:     SagaCancelled,
+		BookingStatus: &cancelled,
+	}, true, nil
+}
+
 func decideNotificationSent(s Saga, _ Booking, _ contract.NotificationSent) (SagaStep, bool, error) {
 	if s.State != SagaSendingNotification {
 		return SagaStep{}, false, nil

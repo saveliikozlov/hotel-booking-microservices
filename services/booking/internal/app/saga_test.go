@@ -170,3 +170,60 @@ func TestDecideRoomReservationFailedCancelsSagaAndBooking(t *testing.T) {
 		t.Fatalf("failure reason=%v", step.FailureReason)
 	}
 }
+
+func TestDecideRoomReleasedCompletesCompensation(t *testing.T) {
+	reservationID := uuid.New()
+	reason := forcedConfirmationFailureReason
+	step, ok, err := decideRoomReleased(
+		Saga{State: SagaCompensating, ReservationID: &reservationID, FailureReason: &reason},
+		sampleBooking(),
+		contract.RoomReleased{BookingID: uuid.NewString(), ReservationID: reservationID.String()},
+	)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if step.NextState != SagaCancelled {
+		t.Fatalf("next=%v, want Cancelled", step.NextState)
+	}
+	if step.BookingStatus == nil || *step.BookingStatus != StatusCancelled {
+		t.Fatalf("booking status=%v", step.BookingStatus)
+	}
+	if len(step.Outbox) != 0 {
+		t.Fatalf("completion emitted outbox messages: %+v", step.Outbox)
+	}
+}
+
+func TestDecideRoomReleasedWrongStateSkips(t *testing.T) {
+	reservationID := uuid.New()
+	_, ok, err := decideRoomReleased(
+		Saga{State: SagaCancelled, ReservationID: &reservationID},
+		sampleBooking(),
+		contract.RoomReleased{ReservationID: reservationID.String()},
+	)
+	if err != nil || ok {
+		t.Fatalf("expected skip, ok=%v err=%v", ok, err)
+	}
+}
+
+func TestDecideRoomReleasedRejectsInvalidReservation(t *testing.T) {
+	reservationID := uuid.New()
+	tests := []struct {
+		name  string
+		event contract.RoomReleased
+	}{
+		{name: "malformed", event: contract.RoomReleased{ReservationID: "not-a-uuid"}},
+		{name: "mismatch", event: contract.RoomReleased{ReservationID: uuid.NewString()}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, ok, err := decideRoomReleased(
+				Saga{State: SagaCompensating, ReservationID: &reservationID},
+				sampleBooking(),
+				tt.event,
+			)
+			if err == nil || ok {
+				t.Fatalf("expected validation error, ok=%v err=%v", ok, err)
+			}
+		})
+	}
+}

@@ -175,6 +175,12 @@ func (s *Service) OnRoomReservationFailed(ctx context.Context, ev contract.RoomR
 	})
 }
 
+func (s *Service) OnRoomReleased(ctx context.Context, ev contract.RoomReleased) error {
+	return s.advance(ctx, ev.BookingID, "room released", func(sg Saga, b Booking) (SagaStep, bool, error) {
+		return decideRoomReleased(sg, b, ev)
+	})
+}
+
 func (s *Service) OnNotificationSent(ctx context.Context, ev contract.NotificationSent) error {
 	return s.advance(ctx, ev.BookingID, "notification sent", func(sg Saga, b Booking) (SagaStep, bool, error) {
 		return decideNotificationSent(sg, b, ev)

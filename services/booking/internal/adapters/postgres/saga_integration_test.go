@@ -259,6 +259,24 @@ func TestForcedConfirmationFailureAtomicallyStartsCompensation(t *testing.T) {
 	if release.BookingID != created.ID.String() || release.ReservationID != reservationID.String() || release.Reason != "forced_confirmation_failure" {
 		t.Fatalf("release=%+v", release)
 	}
+
+	if err := svc.OnRoomReleased(ctx, contract.RoomReleased{
+		BookingID:     created.ID.String(),
+		ReservationID: reservationID.String(),
+	}); err != nil {
+		t.Fatalf("OnRoomReleased: %v", err)
+	}
+
+	booking, view, err = repo.GetWithSaga(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetWithSaga after release: %v", err)
+	}
+	if booking.Status != app.StatusCancelled {
+		t.Fatalf("booking status=%s, want Cancelled", booking.Status)
+	}
+	if view == nil || view.State != app.SagaCancelled || view.FailureReason == nil || *view.FailureReason != "forced_confirmation_failure" {
+		t.Fatalf("terminal saga view=%+v", view)
+	}
 }
 
 type unusedHotelClient struct{}

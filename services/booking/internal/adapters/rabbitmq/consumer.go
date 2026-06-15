@@ -23,6 +23,7 @@ type Coordinator interface {
 	OnGuestValidationFailed(context.Context, contract.GuestValidationFailed) error
 	OnRoomReserved(context.Context, contract.RoomReserved) error
 	OnRoomReservationFailed(context.Context, contract.RoomReservationFailed) error
+	OnRoomReleased(context.Context, contract.RoomReleased) error
 	OnNotificationSent(context.Context, contract.NotificationSent) error
 }
 
@@ -127,6 +128,12 @@ func dispatch(ctx context.Context, coordinator Coordinator, eventType string, bo
 			return err
 		}
 		return coordinator.OnRoomReservationFailed(ctx, ev)
+	case contract.EventRoomReleased:
+		var ev contract.RoomReleased
+		if err := json.Unmarshal(body, &ev); err != nil {
+			return err
+		}
+		return coordinator.OnRoomReleased(ctx, ev)
 	case contract.EventNotificationSent:
 		var ev contract.NotificationSent
 		if err := json.Unmarshal(body, &ev); err != nil {

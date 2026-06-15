@@ -12,6 +12,7 @@ type coordinatorFuncs struct {
 	guestValidationFailed func(context.Context, contract.GuestValidationFailed) error
 	roomReserved          func(context.Context, contract.RoomReserved) error
 	roomReservationFailed func(context.Context, contract.RoomReservationFailed) error
+	roomReleased          func(context.Context, contract.RoomReleased) error
 	notificationSent      func(context.Context, contract.NotificationSent) error
 }
 
@@ -29,6 +30,10 @@ func (c coordinatorFuncs) OnGuestValidationFailed(ctx context.Context, ev contra
 
 func (c coordinatorFuncs) OnRoomReservationFailed(ctx context.Context, ev contract.RoomReservationFailed) error {
 	return c.roomReservationFailed(ctx, ev)
+}
+
+func (c coordinatorFuncs) OnRoomReleased(ctx context.Context, ev contract.RoomReleased) error {
+	return c.roomReleased(ctx, ev)
 }
 
 func (c coordinatorFuncs) OnNotificationSent(ctx context.Context, ev contract.NotificationSent) error {
@@ -74,5 +79,23 @@ func TestDispatchRoutesBusinessFailureEvents(t *testing.T) {
 	}
 	if len(got) != 2 || got[0] != "guest-failed" || got[1] != "room-failed" {
 		t.Fatalf("routes = %v", got)
+	}
+}
+
+func TestDispatchRoutesRoomReleased(t *testing.T) {
+	var got contract.RoomReleased
+	coord := coordinatorFuncs{
+		roomReleased: func(_ context.Context, ev contract.RoomReleased) error {
+			got = ev
+			return nil
+		},
+	}
+
+	err := dispatch(context.Background(), coord, contract.EventRoomReleased, []byte(`{"bookingId":"b","reservationId":"r"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BookingID != "b" || got.ReservationID != "r" {
+		t.Fatalf("event=%+v", got)
 	}
 }
