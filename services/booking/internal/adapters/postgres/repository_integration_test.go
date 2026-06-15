@@ -245,6 +245,30 @@ func TestRepositorySchemaHasNoExpiresAtColumn(t *testing.T) {
 	}
 }
 
+func TestRepositorySchemaAllowsCancellingStatus(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	created, err := repo.CreatePendingSaga(
+		ctx,
+		uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2"),
+		mustDate(t, "2099-12-01"),
+		mustDate(t, "2099-12-03"),
+		20000,
+		[]uuid.UUID{uuid.MustParse("33333333-3333-3333-3333-333333333333")},
+		false,
+		time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatalf("CreatePendingSaga: %v", err)
+	}
+
+	if _, err := pool.Exec(ctx, `update bookings set status=$2 where id=$1`, created.ID, app.StatusCancelling); err != nil {
+		t.Fatalf("set Cancelling status: %v", err)
+	}
+}
+
 func postgresPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	t.Helper()
 	container, err := tcpostgres.Run(ctx,

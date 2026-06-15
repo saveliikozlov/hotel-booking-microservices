@@ -41,6 +41,7 @@ func TestActiveStatusesBlockAvailability(t *testing.T) {
 	}{
 		{name: "confirmed", status: StatusConfirmed, want: true},
 		{name: "pending", status: StatusPending, want: true},
+		{name: "cancelling", status: StatusCancelling, want: true},
 		{name: "cancelled", status: StatusCancelled, want: false},
 		{name: "expired", status: StatusExpired, want: false},
 		{name: "completed", status: StatusCompleted, want: false},

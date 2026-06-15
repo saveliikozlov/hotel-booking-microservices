@@ -8,11 +8,12 @@ import (
 type Status string
 
 const (
-	StatusPending   Status = "Pending"
-	StatusConfirmed Status = "Confirmed"
-	StatusCancelled Status = "Cancelled"
-	StatusExpired   Status = "Expired"
-	StatusCompleted Status = "Completed"
+	StatusPending    Status = "Pending"
+	StatusCancelling Status = "Cancelling"
+	StatusConfirmed  Status = "Confirmed"
+	StatusCancelled  Status = "Cancelled"
+	StatusExpired    Status = "Expired"
+	StatusCompleted  Status = "Completed"
 )
 
 var (
@@ -29,7 +30,7 @@ func Overlaps(existingIn, existingOut, requestIn, requestOut time.Time) bool {
 
 func BlocksAvailability(status Status) bool {
 	switch status {
-	case StatusPending, StatusConfirmed:
+	case StatusPending, StatusCancelling, StatusConfirmed:
 		return true
 	default:
 		return false
