@@ -196,3 +196,73 @@ func TestRepositoryAdvancePersistsCancellationReason(t *testing.T) {
 		t.Fatalf("saga view = %+v", view)
 	}
 }
+
+func TestForcedConfirmationFailureAtomicallyStartsCompensation(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+	m, err := app.NewMetrics()
+	if err != nil {
+		t.Fatalf("NewMetrics: %v", err)
+	}
+	svc := app.NewService(repo, repo, unusedHotelClient{}, nil, m)
+
+	created, err := repo.CreatePendingSaga(
+		ctx,
+		uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2"),
+		mustDate(t, "2099-12-10"),
+		mustDate(t, "2099-12-12"),
+		20000,
+		[]uuid.UUID{uuid.MustParse("33333333-3333-3333-3333-333333333333")},
+		true,
+		time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatalf("CreatePendingSaga: %v", err)
+	}
+	if err := svc.OnGuestsValidated(ctx, contract.GuestsValidated{BookingID: created.ID.String(), GuestCount: 1}); err != nil {
+		t.Fatalf("OnGuestsValidated: %v", err)
+	}
+
+	reservationID := uuid.New()
+	if err := svc.OnRoomReserved(ctx, contract.RoomReserved{BookingID: created.ID.String(), ReservationID: reservationID.String()}); err != nil {
+		t.Fatalf("OnRoomReserved: %v", err)
+	}
+
+	booking, view, err := repo.GetWithSaga(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetWithSaga: %v", err)
+	}
+	if booking.Status != app.StatusCancelling {
+		t.Fatalf("booking status=%s, want Cancelling", booking.Status)
+	}
+	if view == nil || view.State != app.SagaCompensating || view.FailureReason == nil || *view.FailureReason != "forced_confirmation_failure" {
+		t.Fatalf("saga view=%+v", view)
+	}
+
+	var eventType, exchange, routingKey string
+	var payloadRaw []byte
+	if err := pool.QueryRow(ctx, `
+		select event_type, exchange, routing_key, payload
+		from outbox
+		where event_type=$1 and payload->>'bookingId'=$2`, contract.EventReleaseRoom, created.ID.String()).
+		Scan(&eventType, &exchange, &routingKey, &payloadRaw); err != nil {
+		t.Fatalf("query ReleaseRoom outbox: %v", err)
+	}
+	if eventType != contract.EventReleaseRoom || exchange != contract.SagaExchange || routingKey != contract.EventReleaseRoom {
+		t.Fatalf("outbox routing=%s/%s/%s", exchange, routingKey, eventType)
+	}
+	var release contract.ReleaseRoom
+	if err := json.Unmarshal(payloadRaw, &release); err != nil {
+		t.Fatalf("unmarshal ReleaseRoom: %v", err)
+	}
+	if release.BookingID != created.ID.String() || release.ReservationID != reservationID.String() || release.Reason != "forced_confirmation_failure" {
+		t.Fatalf("release=%+v", release)
+	}
+}
+
+type unusedHotelClient struct{}
+
+func (unusedHotelClient) GetRoom(context.Context, uuid.UUID) (app.RoomDetails, error) {
+	return app.RoomDetails{}, nil
+}

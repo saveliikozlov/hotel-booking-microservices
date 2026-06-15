@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -62,6 +63,41 @@ func TestDecideRoomReservedConfirmsAndEmitsBookingConfirmed(t *testing.T) {
 	}
 }
 
+func TestDecideRoomReservedForcedFailureStartsCompensation(t *testing.T) {
+	b := sampleBooking()
+	resID := uuid.New()
+	step, ok, err := decideRoomReserved(
+		Saga{State: SagaReservingRoom, ForceConfirmationFailure: true},
+		b,
+		contract.RoomReserved{BookingID: b.ID.String(), ReservationID: resID.String()},
+	)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if step.NextState != SagaCompensating {
+		t.Fatalf("next=%v", step.NextState)
+	}
+	if step.BookingStatus == nil || *step.BookingStatus != StatusCancelling {
+		t.Fatalf("booking status=%v", step.BookingStatus)
+	}
+	if step.ReservationID == nil || *step.ReservationID != resID {
+		t.Fatalf("reservation=%v", step.ReservationID)
+	}
+	if step.FailureReason == nil || *step.FailureReason != "forced_confirmation_failure" {
+		t.Fatalf("failure reason=%v", step.FailureReason)
+	}
+	if len(step.Outbox) != 1 || step.Outbox[0].EventType != contract.EventReleaseRoom {
+		t.Fatalf("outbox=%+v", step.Outbox)
+	}
+	var release contract.ReleaseRoom
+	if err := json.Unmarshal(step.Outbox[0].Payload, &release); err != nil {
+		t.Fatalf("unmarshal ReleaseRoom: %v", err)
+	}
+	if release.BookingID != b.ID.String() || release.ReservationID != resID.String() || release.Reason != "forced_confirmation_failure" {
+		t.Fatalf("release=%+v", release)
+	}
+}
+
 func TestDecideNotificationSentCompletes(t *testing.T) {
 	step, ok, err := decideNotificationSent(Saga{State: SagaSendingNotification}, sampleBooking(), contract.NotificationSent{})
 	if err != nil || !ok {
@@ -72,6 +108,23 @@ func TestDecideNotificationSentCompletes(t *testing.T) {
 	}
 	if len(step.Outbox) != 0 {
 		t.Fatalf("expected no outbox, got %+v", step.Outbox)
+	}
+}
+
+func TestDecideNotificationSentNeverCompensatesForForcedFailureFlag(t *testing.T) {
+	step, ok, err := decideNotificationSent(
+		Saga{State: SagaSendingNotification, ForceConfirmationFailure: true},
+		sampleBooking(),
+		contract.NotificationSent{},
+	)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if step.NextState != SagaCompleted {
+		t.Fatalf("next=%v, want Completed", step.NextState)
+	}
+	if len(step.Outbox) != 0 {
+		t.Fatalf("post-pivot completion emitted compensation: %+v", step.Outbox)
 	}
 }
 

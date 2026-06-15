@@ -21,6 +21,7 @@ const (
 	SagaCompensating                     SagaState = "Compensating"
 	SagaCancelled                        SagaState = "Cancelled"
 	SagaCompletedWithNotificationFailure SagaState = "CompletedWithNotificationFailure"
+	forcedConfirmationFailureReason                = "forced_confirmation_failure"
 )
 
 type Saga struct {
@@ -101,6 +102,23 @@ func bookingConfirmedCommand(b Booking) (OutboxCommand, error) {
 	}, nil
 }
 
+func releaseRoomCommand(bookingID, reservationID uuid.UUID, reason string) (OutboxCommand, error) {
+	payload, err := json.Marshal(contract.ReleaseRoom{
+		BookingID:     bookingID.String(),
+		ReservationID: reservationID.String(),
+		Reason:        reason,
+	})
+	if err != nil {
+		return OutboxCommand{}, err
+	}
+	return OutboxCommand{
+		EventType:  contract.EventReleaseRoom,
+		Exchange:   contract.SagaExchange,
+		RoutingKey: contract.EventReleaseRoom,
+		Payload:    payload,
+	}, nil
+}
+
 func decideGuestsValidated(s Saga, b Booking, _ contract.GuestsValidated) (SagaStep, bool, error) {
 	if s.State != SagaValidatingGuests {
 		return SagaStep{}, false, nil
@@ -135,6 +153,21 @@ func decideRoomReserved(s Saga, b Booking, ev contract.RoomReserved) (SagaStep, 
 	resID, err := uuid.Parse(ev.ReservationID)
 	if err != nil {
 		return SagaStep{}, false, err
+	}
+	if s.ForceConfirmationFailure {
+		cmd, err := releaseRoomCommand(b.ID, resID, forcedConfirmationFailureReason)
+		if err != nil {
+			return SagaStep{}, false, err
+		}
+		cancelling := StatusCancelling
+		reason := forcedConfirmationFailureReason
+		return SagaStep{
+			NextState:     SagaCompensating,
+			ReservationID: &resID,
+			BookingStatus: &cancelling,
+			FailureReason: &reason,
+			Outbox:        []OutboxCommand{cmd},
+		}, true, nil
 	}
 	cmd, err := bookingConfirmedCommand(b)
 	if err != nil {
