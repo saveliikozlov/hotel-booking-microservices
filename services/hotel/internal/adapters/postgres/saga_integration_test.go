@@ -25,7 +25,7 @@ func TestReserveRoomCreatesReservationAndSuccessOutbox(t *testing.T) {
 	repo := postgres.NewRepository(pool)
 	roomID := seedSagaRoom(t, ctx, pool, 2)
 	bookingID := uuid.New()
-	command := app.ReserveRoomCommand{BookingID: bookingID, RoomID: roomID, CheckIn: sagaDate(2099, 6, 1), CheckOut: sagaDate(2099, 6, 3), GuestCount: 2}
+	command := app.ReserveRoomCommand{MessageID: uuid.New(), BookingID: bookingID, RoomID: roomID, CheckIn: sagaDate(2099, 6, 1), CheckOut: sagaDate(2099, 6, 3), GuestCount: 2}
 
 	if err := repo.ReserveRoom(ctx, command); err != nil {
 		t.Fatalf("ReserveRoom: %v", err)
@@ -48,20 +48,99 @@ func TestReserveRoomEmitsFailureForCapacityAndOverlap(t *testing.T) {
 	roomID := seedSagaRoom(t, ctx, pool, 1)
 
 	overCapacityID := uuid.New()
-	if err := repo.ReserveRoom(ctx, app.ReserveRoomCommand{BookingID: overCapacityID, RoomID: roomID, CheckIn: sagaDate(2099, 7, 1), CheckOut: sagaDate(2099, 7, 3), GuestCount: 2}); err != nil {
+	if err := repo.ReserveRoom(ctx, app.ReserveRoomCommand{MessageID: uuid.New(), BookingID: overCapacityID, RoomID: roomID, CheckIn: sagaDate(2099, 7, 1), CheckOut: sagaDate(2099, 7, 3), GuestCount: 2}); err != nil {
 		t.Fatalf("capacity failure: %v", err)
 	}
 	assertHotelFailureCode(t, ctx, pool, overCapacityID, "CapacityExceeded")
 
 	firstID := uuid.New()
-	if err := repo.ReserveRoom(ctx, app.ReserveRoomCommand{BookingID: firstID, RoomID: roomID, CheckIn: sagaDate(2099, 8, 1), CheckOut: sagaDate(2099, 8, 3), GuestCount: 1}); err != nil {
+	if err := repo.ReserveRoom(ctx, app.ReserveRoomCommand{MessageID: uuid.New(), BookingID: firstID, RoomID: roomID, CheckIn: sagaDate(2099, 8, 1), CheckOut: sagaDate(2099, 8, 3), GuestCount: 1}); err != nil {
 		t.Fatalf("first reservation: %v", err)
 	}
 	overlapID := uuid.New()
-	if err := repo.ReserveRoom(ctx, app.ReserveRoomCommand{BookingID: overlapID, RoomID: roomID, CheckIn: sagaDate(2099, 8, 2), CheckOut: sagaDate(2099, 8, 4), GuestCount: 1}); err != nil {
+	if err := repo.ReserveRoom(ctx, app.ReserveRoomCommand{MessageID: uuid.New(), BookingID: overlapID, RoomID: roomID, CheckIn: sagaDate(2099, 8, 2), CheckOut: sagaDate(2099, 8, 4), GuestCount: 1}); err != nil {
 		t.Fatalf("overlap failure: %v", err)
 	}
 	assertHotelFailureCode(t, ctx, pool, overlapID, "DatesUnavailable")
+}
+
+func TestReleaseRoomReleasesReservationAndEmitsRoomReleased(t *testing.T) {
+	ctx := context.Background()
+	pool := hotelSagaPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+	roomID := seedSagaRoom(t, ctx, pool, 2)
+	bookingID := uuid.New()
+
+	if err := repo.ReserveRoom(ctx, app.ReserveRoomCommand{MessageID: uuid.New(), BookingID: bookingID, RoomID: roomID, CheckIn: sagaDate(2099, 6, 1), CheckOut: sagaDate(2099, 6, 3), GuestCount: 2}); err != nil {
+		t.Fatalf("ReserveRoom: %v", err)
+	}
+	reservationID := reservationIDFor(t, ctx, pool, bookingID)
+
+	releaseMessageID := uuid.New()
+	if err := repo.ReleaseRoom(ctx, app.ReleaseRoomCommand{MessageID: releaseMessageID, BookingID: bookingID, ReservationID: reservationID}); err != nil {
+		t.Fatalf("ReleaseRoom: %v", err)
+	}
+
+	var status string
+	if err := pool.QueryRow(ctx, `select status from room_reservations where booking_id=$1`, bookingID).Scan(&status); err != nil {
+		t.Fatalf("query status: %v", err)
+	}
+	if status != "Released" {
+		t.Fatalf("status = %q, want Released", status)
+	}
+	if got := roomReleasedCount(t, ctx, pool, bookingID); got != 1 {
+		t.Fatalf("RoomReleased outbox rows = %d, want 1", got)
+	}
+	var processed bool
+	if err := pool.QueryRow(ctx, `select exists(select 1 from processed_messages where message_id=$1)`, releaseMessageID).Scan(&processed); err != nil {
+		t.Fatalf("query processed: %v", err)
+	}
+	if !processed {
+		t.Fatal("release message not recorded in processed_messages")
+	}
+}
+
+func TestReleaseRoomIsIdempotentOnRedelivery(t *testing.T) {
+	ctx := context.Background()
+	pool := hotelSagaPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+	roomID := seedSagaRoom(t, ctx, pool, 2)
+	bookingID := uuid.New()
+
+	if err := repo.ReserveRoom(ctx, app.ReserveRoomCommand{MessageID: uuid.New(), BookingID: bookingID, RoomID: roomID, CheckIn: sagaDate(2099, 6, 1), CheckOut: sagaDate(2099, 6, 3), GuestCount: 2}); err != nil {
+		t.Fatalf("ReserveRoom: %v", err)
+	}
+	reservationID := reservationIDFor(t, ctx, pool, bookingID)
+
+	release := app.ReleaseRoomCommand{MessageID: uuid.New(), BookingID: bookingID, ReservationID: reservationID}
+	if err := repo.ReleaseRoom(ctx, release); err != nil {
+		t.Fatalf("ReleaseRoom first: %v", err)
+	}
+	if err := repo.ReleaseRoom(ctx, release); err != nil {
+		t.Fatalf("ReleaseRoom redelivery: %v", err)
+	}
+
+	if got := roomReleasedCount(t, ctx, pool, bookingID); got != 1 {
+		t.Fatalf("RoomReleased outbox rows after redelivery = %d, want 1 (idempotent)", got)
+	}
+}
+
+func reservationIDFor(t *testing.T, ctx context.Context, pool *pgxpool.Pool, bookingID uuid.UUID) uuid.UUID {
+	t.Helper()
+	var reservationID uuid.UUID
+	if err := pool.QueryRow(ctx, `select id from room_reservations where booking_id=$1`, bookingID).Scan(&reservationID); err != nil {
+		t.Fatalf("query reservation id: %v", err)
+	}
+	return reservationID
+}
+
+func roomReleasedCount(t *testing.T, ctx context.Context, pool *pgxpool.Pool, bookingID uuid.UUID) int {
+	t.Helper()
+	var count int
+	if err := pool.QueryRow(ctx, `select count(*) from outbox where event_type=$1 and payload->>'bookingId'=$2`, contract.EventRoomReleased, bookingID.String()).Scan(&count); err != nil {
+		t.Fatalf("count released: %v", err)
+	}
+	return count
 }
 
 func assertHotelReply(t *testing.T, ctx context.Context, pool *pgxpool.Pool, bookingID uuid.UUID, wantType string) []byte {

@@ -11,6 +11,7 @@ import (
 )
 
 type ReserveRoomCommand struct {
+	MessageID  uuid.UUID
 	BookingID  uuid.UUID
 	RoomID     uuid.UUID
 	CheckIn    time.Time
@@ -18,19 +19,26 @@ type ReserveRoomCommand struct {
 	GuestCount int
 }
 
-type RoomReserver interface {
+type ReleaseRoomCommand struct {
+	MessageID     uuid.UUID
+	BookingID     uuid.UUID
+	ReservationID uuid.UUID
+}
+
+type SagaStore interface {
 	ReserveRoom(context.Context, ReserveRoomCommand) error
+	ReleaseRoom(context.Context, ReleaseRoomCommand) error
 }
 
 type SagaHandler struct {
-	store RoomReserver
+	store SagaStore
 }
 
-func NewSagaHandler(store RoomReserver) *SagaHandler {
+func NewSagaHandler(store SagaStore) *SagaHandler {
 	return &SagaHandler{store: store}
 }
 
-func (h *SagaHandler) OnReserveRoom(ctx context.Context, event contract.ReserveRoom) error {
+func (h *SagaHandler) OnReserveRoom(ctx context.Context, messageID uuid.UUID, event contract.ReserveRoom) error {
 	bookingID, err := uuid.Parse(event.BookingID)
 	if err != nil {
 		return fmt.Errorf("parse booking ID: %w", err)
@@ -54,6 +62,20 @@ func (h *SagaHandler) OnReserveRoom(ctx context.Context, event contract.ReserveR
 		return fmt.Errorf("guest count must be positive")
 	}
 	return h.store.ReserveRoom(ctx, ReserveRoomCommand{
-		BookingID: bookingID, RoomID: roomID, CheckIn: checkIn, CheckOut: checkOut, GuestCount: event.GuestCount,
+		MessageID: messageID, BookingID: bookingID, RoomID: roomID, CheckIn: checkIn, CheckOut: checkOut, GuestCount: event.GuestCount,
+	})
+}
+
+func (h *SagaHandler) OnReleaseRoom(ctx context.Context, messageID uuid.UUID, event contract.ReleaseRoom) error {
+	bookingID, err := uuid.Parse(event.BookingID)
+	if err != nil {
+		return fmt.Errorf("parse booking ID: %w", err)
+	}
+	reservationID, err := uuid.Parse(event.ReservationID)
+	if err != nil {
+		return fmt.Errorf("parse reservation ID: %w", err)
+	}
+	return h.store.ReleaseRoom(ctx, ReleaseRoomCommand{
+		MessageID: messageID, BookingID: bookingID, ReservationID: reservationID,
 	})
 }

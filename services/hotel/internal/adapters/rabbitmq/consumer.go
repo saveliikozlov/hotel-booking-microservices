@@ -9,12 +9,14 @@ import (
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
+	"github.com/google/uuid"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/otel/propagation"
 )
 
 type SagaHandler interface {
-	OnReserveRoom(context.Context, contract.ReserveRoom) error
+	OnReserveRoom(ctx context.Context, messageID uuid.UUID, event contract.ReserveRoom) error
+	OnReleaseRoom(ctx context.Context, messageID uuid.UUID, event contract.ReleaseRoom) error
 }
 
 type Consumer struct {
@@ -65,9 +67,14 @@ func (c *Consumer) Start(ctx context.Context) error {
 func (c *Consumer) process(ctx context.Context, delivery amqp.Delivery) error {
 	ctx = withMessageContext(ctx, delivery)
 	eventType := headerString(delivery.Headers, contract.HeaderEventType)
+	messageID, err := uuid.Parse(delivery.MessageId)
+	if err != nil {
+		c.logger.ErrorContext(ctx, "hotel saga command missing message id", "event_type", eventType, "error", err)
+		return delivery.Nack(false, false)
+	}
 	var lastErr error
 	for attempt := 1; attempt <= c.maxRetries; attempt++ {
-		if err := dispatch(ctx, c.handler, eventType, delivery.Body); err == nil {
+		if err := dispatch(ctx, c.handler, messageID, eventType, delivery.Body); err == nil {
 			return delivery.Ack(false)
 		} else {
 			lastErr = err
@@ -81,15 +88,23 @@ func (c *Consumer) process(ctx context.Context, delivery amqp.Delivery) error {
 	return nil
 }
 
-func dispatch(ctx context.Context, handler SagaHandler, eventType string, body []byte) error {
-	if eventType != contract.EventReserveRoom {
+func dispatch(ctx context.Context, handler SagaHandler, messageID uuid.UUID, eventType string, body []byte) error {
+	switch eventType {
+	case contract.EventReserveRoom:
+		var event contract.ReserveRoom
+		if err := json.Unmarshal(body, &event); err != nil {
+			return fmt.Errorf("decode ReserveRoom: %w", err)
+		}
+		return handler.OnReserveRoom(ctx, messageID, event)
+	case contract.EventReleaseRoom:
+		var event contract.ReleaseRoom
+		if err := json.Unmarshal(body, &event); err != nil {
+			return fmt.Errorf("decode ReleaseRoom: %w", err)
+		}
+		return handler.OnReleaseRoom(ctx, messageID, event)
+	default:
 		return fmt.Errorf("unsupported saga event type %q", eventType)
 	}
-	var event contract.ReserveRoom
-	if err := json.Unmarshal(body, &event); err != nil {
-		return fmt.Errorf("decode ReserveRoom: %w", err)
-	}
-	return handler.OnReserveRoom(ctx, event)
 }
 
 func withMessageContext(ctx context.Context, delivery amqp.Delivery) context.Context {

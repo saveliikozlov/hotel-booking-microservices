@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/app"
@@ -22,6 +23,14 @@ func (r *Repository) ReserveRoom(ctx context.Context, command app.ReserveRoomCom
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	processed, err := alreadyProcessed(ctx, tx, command.MessageID)
+	if err != nil {
+		return err
+	}
+	if processed {
+		return nil
+	}
+
 	if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1::text, 0))`, command.RoomID); err != nil {
 		return err
 	}
@@ -29,13 +38,13 @@ func (r *Repository) ReserveRoom(ctx context.Context, command app.ReserveRoomCom
 	var maxGuests int
 	err = tx.QueryRow(ctx, `select max_guests from rooms where id=$1`, command.RoomID).Scan(&maxGuests)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return insertReservationFailure(ctx, tx, command.BookingID, "RoomNotFound", "room does not exist")
+		return finishReservationFailure(ctx, tx, command.MessageID, command.BookingID, "RoomNotFound", "room does not exist")
 	}
 	if err != nil {
 		return err
 	}
 	if command.GuestCount > maxGuests {
-		return insertReservationFailure(ctx, tx, command.BookingID, "CapacityExceeded", "guest count exceeds room capacity")
+		return finishReservationFailure(ctx, tx, command.MessageID, command.BookingID, "CapacityExceeded", "guest count exceeds room capacity")
 	}
 
 	var overlaps bool
@@ -48,7 +57,7 @@ func (r *Repository) ReserveRoom(ctx context.Context, command app.ReserveRoomCom
 		return err
 	}
 	if overlaps {
-		return insertReservationFailure(ctx, tx, command.BookingID, "DatesUnavailable", "room is already reserved for the requested dates")
+		return finishReservationFailure(ctx, tx, command.MessageID, command.BookingID, "DatesUnavailable", "room is already reserved for the requested dates")
 	}
 
 	reservationID := uuid.New()
@@ -65,15 +74,64 @@ func (r *Repository) ReserveRoom(ctx context.Context, command app.ReserveRoomCom
 	if err := insertSagaOutbox(ctx, tx, contract.EventRoomReserved, payload, now); err != nil {
 		return err
 	}
+	if err := markProcessed(ctx, tx, command.MessageID, contract.EventReserveRoom); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 
-func insertReservationFailure(ctx context.Context, tx pgx.Tx, bookingID uuid.UUID, code, message string) error {
+func (r *Repository) ReleaseRoom(ctx context.Context, command app.ReleaseRoomCommand) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	processed, err := alreadyProcessed(ctx, tx, command.MessageID)
+	if err != nil {
+		return err
+	}
+	if processed {
+		return nil
+	}
+
+	var status string
+	err = tx.QueryRow(ctx, `select status from room_reservations where booking_id=$1 for update`, command.BookingID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("no reservation for booking %s", command.BookingID)
+	}
+	if err != nil {
+		return err
+	}
+	if status == "Reserved" {
+		if _, err := tx.Exec(ctx, `update room_reservations set status='Released' where booking_id=$1`, command.BookingID); err != nil {
+			return err
+		}
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	payload, err := json.Marshal(contract.RoomReleased{BookingID: command.BookingID.String(), ReservationID: command.ReservationID.String()})
+	if err != nil {
+		return err
+	}
+	if err := insertSagaOutbox(ctx, tx, contract.EventRoomReleased, payload, now); err != nil {
+		return err
+	}
+	if err := markProcessed(ctx, tx, command.MessageID, contract.EventReleaseRoom); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func finishReservationFailure(ctx context.Context, tx pgx.Tx, messageID, bookingID uuid.UUID, code, message string) error {
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	payload, err := json.Marshal(contract.RoomReservationFailed{BookingID: bookingID.String(), Code: code, Message: message})
 	if err != nil {
 		return err
 	}
-	if err := insertSagaOutbox(ctx, tx, contract.EventRoomReservationFailed, payload, time.Now().UTC().Truncate(time.Microsecond)); err != nil {
+	if err := insertSagaOutbox(ctx, tx, contract.EventRoomReservationFailed, payload, now); err != nil {
+		return err
+	}
+	if err := markProcessed(ctx, tx, messageID, contract.EventReserveRoom); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
