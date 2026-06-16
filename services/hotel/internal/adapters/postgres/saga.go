@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/app"
@@ -23,11 +24,12 @@ func (r *Repository) ReserveRoom(ctx context.Context, command app.ReserveRoomCom
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	processed, err := alreadyProcessed(ctx, tx, command.MessageID)
+	claimed, err := claimMessageProcessing(ctx, tx, command.MessageID, contract.EventReserveRoom)
 	if err != nil {
 		return err
 	}
-	if processed {
+	if !claimed {
+		slog.InfoContext(ctx, "duplicate saga message skipped", "message_id", command.MessageID.String(), "event_type", contract.EventReserveRoom)
 		return nil
 	}
 
@@ -74,9 +76,6 @@ func (r *Repository) ReserveRoom(ctx context.Context, command app.ReserveRoomCom
 	if err := insertSagaOutbox(ctx, tx, contract.EventRoomReserved, payload, now); err != nil {
 		return err
 	}
-	if err := markProcessed(ctx, tx, command.MessageID, contract.EventReserveRoom); err != nil {
-		return err
-	}
 	return tx.Commit(ctx)
 }
 
@@ -87,11 +86,12 @@ func (r *Repository) ReleaseRoom(ctx context.Context, command app.ReleaseRoomCom
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	processed, err := alreadyProcessed(ctx, tx, command.MessageID)
+	claimed, err := claimMessageProcessing(ctx, tx, command.MessageID, contract.EventReleaseRoom)
 	if err != nil {
 		return err
 	}
-	if processed {
+	if !claimed {
+		slog.InfoContext(ctx, "duplicate saga message skipped", "message_id", command.MessageID.String(), "event_type", contract.EventReleaseRoom)
 		return nil
 	}
 
@@ -120,9 +120,6 @@ func (r *Repository) ReleaseRoom(ctx context.Context, command app.ReleaseRoomCom
 	if err := insertSagaOutbox(ctx, tx, contract.EventRoomReleased, payload, now); err != nil {
 		return err
 	}
-	if err := markProcessed(ctx, tx, command.MessageID, contract.EventReleaseRoom); err != nil {
-		return err
-	}
 	return tx.Commit(ctx)
 }
 
@@ -133,9 +130,6 @@ func finishReservationFailure(ctx context.Context, tx pgx.Tx, messageID, booking
 		return err
 	}
 	if err := insertSagaOutbox(ctx, tx, contract.EventRoomReservationFailed, payload, now); err != nil {
-		return err
-	}
-	if err := markProcessed(ctx, tx, messageID, contract.EventReserveRoom); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
