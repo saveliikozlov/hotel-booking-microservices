@@ -142,6 +142,10 @@ func main() {
 		slog.Error("register outbox pending gauge", "error", err)
 		os.Exit(1)
 	}
+	if err := app.RegisterSagaActiveGauge(otel.Meter(app.MeterName), repo.CountActiveSagas); err != nil {
+		slog.Error("register saga active gauge", "error", err)
+		os.Exit(1)
+	}
 
 	rabbitPort, err := strconv.Atoi(cfg.RabbitMQPort)
 	if err != nil {
