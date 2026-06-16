@@ -155,7 +155,8 @@ func TestOnGuestsValidatedDelegatesToAdvance(t *testing.T) {
 	m, _ := NewMetrics()
 	svc := NewService(&fakeBookingCreator{}, sr, fakeHotelClient{}, fixedClock, m)
 
-	err := svc.OnGuestsValidated(context.Background(), contract.GuestsValidated{
+	messageID := uuid.New()
+	err := svc.OnGuestsValidated(context.Background(), messageID, contract.GuestsValidated{
 		BookingID:  bookingID.String(),
 		GuestCount: 1,
 	})
@@ -164,6 +165,9 @@ func TestOnGuestsValidatedDelegatesToAdvance(t *testing.T) {
 	}
 	if sr.advancedID != bookingID {
 		t.Fatalf("advanced bookingID = %v, want %v", sr.advancedID, bookingID)
+	}
+	if sr.messageID != messageID || sr.messageType != contract.EventGuestsValidated {
+		t.Fatalf("message = %s/%s, want %s/%s", sr.messageID, sr.messageType, messageID, contract.EventGuestsValidated)
 	}
 	if sr.lastStep.NextState != SagaReservingRoom {
 		t.Fatalf("next state = %v, want ReservingRoom", sr.lastStep.NextState)
@@ -180,7 +184,7 @@ func TestOnGuestValidationFailedDelegatesToCancellation(t *testing.T) {
 	m, _ := NewMetrics()
 	svc := NewService(&fakeBookingCreator{}, sr, fakeHotelClient{}, fixedClock, m)
 
-	err := svc.OnGuestValidationFailed(context.Background(), contract.GuestValidationFailed{
+	err := svc.OnGuestValidationFailed(context.Background(), uuid.New(), contract.GuestValidationFailed{
 		BookingID:       bookingID.String(),
 		MissingGuestIDs: []string{uuid.NewString()},
 	})
@@ -202,7 +206,7 @@ func TestOnRoomReservationFailedDelegatesToCancellation(t *testing.T) {
 	m, _ := NewMetrics()
 	svc := NewService(&fakeBookingCreator{}, sr, fakeHotelClient{}, fixedClock, m)
 
-	err := svc.OnRoomReservationFailed(context.Background(), contract.RoomReservationFailed{
+	err := svc.OnRoomReservationFailed(context.Background(), uuid.New(), contract.RoomReservationFailed{
 		BookingID: bookingID.String(),
 		Code:      "room_unavailable",
 		Message:   "room already reserved",
@@ -262,17 +266,21 @@ func (f *fakeBookingCreator) Delete(context.Context, uuid.UUID) error {
 }
 
 type fakeSagaRepo struct {
-	saga       Saga
-	booking    Booking
-	advancedID uuid.UUID
-	lastStep   SagaStep
+	saga        Saga
+	booking     Booking
+	messageID   uuid.UUID
+	messageType string
+	advancedID  uuid.UUID
+	lastStep    SagaStep
 }
 
-func (f *fakeSagaRepo) Advance(_ context.Context, bookingID uuid.UUID, decide func(Saga, Booking) (SagaStep, bool, error)) error {
+func (f *fakeSagaRepo) Advance(_ context.Context, messageID uuid.UUID, messageType string, bookingID uuid.UUID, decide func(Saga, Booking) (SagaStep, bool, error)) (SagaAdvanceResult, error) {
+	f.messageID = messageID
+	f.messageType = messageType
 	f.advancedID = bookingID
 	step, _, err := decide(f.saga, f.booking)
 	f.lastStep = step
-	return err
+	return SagaAdvanceResult{Advanced: err == nil, PreviousState: f.saga.State, NextState: step.NextState, Step: step}, err
 }
 
 type fakeHotelClient struct {

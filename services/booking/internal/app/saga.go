@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 
@@ -32,6 +33,8 @@ type Saga struct {
 	ForceConfirmationFailure bool
 	FailureReason            *string
 	Version                  int
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
 }
 
 type SagaView struct {
@@ -55,8 +58,19 @@ type SagaStep struct {
 	Outbox        []OutboxCommand
 }
 
+type SagaAdvanceResult struct {
+	Advanced      bool
+	Duplicate     bool
+	PreviousState SagaState
+	NextState     SagaState
+	Step          SagaStep
+	StartedAt     time.Time
+	StepStartedAt time.Time
+	AdvancedAt    time.Time
+}
+
 type SagaRepository interface {
-	Advance(ctx context.Context, bookingID uuid.UUID, decide func(Saga, Booking) (SagaStep, bool, error)) error
+	Advance(ctx context.Context, messageID uuid.UUID, messageType string, bookingID uuid.UUID, decide func(Saga, Booking) (SagaStep, bool, error)) (SagaAdvanceResult, error)
 }
 
 func reserveRoomCommand(b Booking) (OutboxCommand, error) {

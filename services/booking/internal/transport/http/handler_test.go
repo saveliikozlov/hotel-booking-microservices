@@ -174,6 +174,6 @@ func (f *fakeStore) Delete(context.Context, uuid.UUID) error { return nil }
 
 type fakeSagaRepo struct{}
 
-func (f *fakeSagaRepo) Advance(context.Context, uuid.UUID, func(app.Saga, app.Booking) (app.SagaStep, bool, error)) error {
-	return nil
+func (f *fakeSagaRepo) Advance(context.Context, uuid.UUID, string, uuid.UUID, func(app.Saga, app.Booking) (app.SagaStep, bool, error)) (app.SagaAdvanceResult, error) {
+	return app.SagaAdvanceResult{}, nil
 }

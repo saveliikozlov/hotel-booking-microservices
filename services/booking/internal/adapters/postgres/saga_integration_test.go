@@ -72,7 +72,7 @@ func TestRepositoryAdvanceDrivesSagaToCompleted(t *testing.T) {
 		t.Fatalf("CreatePendingSaga: %v", err)
 	}
 
-	err = repo.Advance(ctx, created.ID, func(s app.Saga, b app.Booking) (app.SagaStep, bool, error) {
+	_, err = repo.Advance(ctx, uuid.New(), contract.EventGuestsValidated, created.ID, func(s app.Saga, b app.Booking) (app.SagaStep, bool, error) {
 		if s.State != app.SagaValidatingGuests {
 			t.Fatalf("state = %s, want ValidatingGuests", s.State)
 		}
@@ -89,7 +89,7 @@ func TestRepositoryAdvanceDrivesSagaToCompleted(t *testing.T) {
 	}
 
 	reservationID := uuid.New()
-	err = repo.Advance(ctx, created.ID, func(s app.Saga, b app.Booking) (app.SagaStep, bool, error) {
+	_, err = repo.Advance(ctx, uuid.New(), contract.EventRoomReserved, created.ID, func(s app.Saga, b app.Booking) (app.SagaStep, bool, error) {
 		if s.State != app.SagaReservingRoom {
 			t.Fatalf("state = %s, want ReservingRoom", s.State)
 		}
@@ -126,7 +126,7 @@ func TestRepositoryAdvanceDrivesSagaToCompleted(t *testing.T) {
 		t.Fatalf("reservation_id = %v, want %v", storedRes, reservationID)
 	}
 
-	err = repo.Advance(ctx, created.ID, func(s app.Saga, b app.Booking) (app.SagaStep, bool, error) {
+	_, err = repo.Advance(ctx, uuid.New(), contract.EventNotificationSent, created.ID, func(s app.Saga, b app.Booking) (app.SagaStep, bool, error) {
 		if s.State != app.SagaSendingNotification {
 			t.Fatalf("state = %s, want SendingNotification", s.State)
 		}
@@ -140,7 +140,7 @@ func TestRepositoryAdvanceDrivesSagaToCompleted(t *testing.T) {
 	if err := pool.QueryRow(ctx, `select version from booking_sagas where booking_id=$1`, created.ID).Scan(&versionBefore); err != nil {
 		t.Fatalf("query version: %v", err)
 	}
-	err = repo.Advance(ctx, created.ID, func(s app.Saga, b app.Booking) (app.SagaStep, bool, error) {
+	_, err = repo.Advance(ctx, uuid.New(), contract.EventNotificationSent, created.ID, func(s app.Saga, b app.Booking) (app.SagaStep, bool, error) {
 		return app.SagaStep{}, false, nil
 	})
 	if err != nil {
@@ -159,6 +159,71 @@ func TestRepositoryAdvanceDrivesSagaToCompleted(t *testing.T) {
 	}
 }
 
+func TestRepositoryAdvanceIsIdempotentOnRedelivery(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	created, err := repo.CreatePendingSaga(
+		ctx,
+		uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2"),
+		mustDate(t, "2099-06-20"),
+		mustDate(t, "2099-06-22"),
+		20000,
+		[]uuid.UUID{uuid.MustParse("33333333-3333-3333-3333-333333333333")},
+		false,
+		time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatalf("CreatePendingSaga: %v", err)
+	}
+
+	messageID := uuid.New()
+	advance := func() (app.SagaAdvanceResult, error) {
+		return repo.Advance(ctx, messageID, contract.EventGuestsValidated, created.ID, func(s app.Saga, b app.Booking) (app.SagaStep, bool, error) {
+			cmd, err := json.Marshal(contract.ReserveRoom{BookingID: b.ID.String(), RoomID: b.RoomID.String(), CheckInDate: b.CheckInDate, CheckOutDate: b.CheckOutDate, GuestCount: len(b.GuestIDs)})
+			if err != nil {
+				return app.SagaStep{}, false, err
+			}
+			return app.SagaStep{
+				NextState: app.SagaReservingRoom,
+				Outbox: []app.OutboxCommand{{
+					EventType: contract.EventReserveRoom, Exchange: contract.SagaExchange,
+					RoutingKey: contract.EventReserveRoom, Payload: cmd,
+				}},
+			}, true, nil
+		})
+	}
+	first, err := advance()
+	if err != nil {
+		t.Fatalf("Advance first: %v", err)
+	}
+	if !first.Advanced || first.Duplicate {
+		t.Fatalf("first result = %+v", first)
+	}
+	second, err := advance()
+	if err != nil {
+		t.Fatalf("Advance redelivery: %v", err)
+	}
+	if !second.Duplicate || second.Advanced {
+		t.Fatalf("second result = %+v", second)
+	}
+
+	var outboxRows, processedRows, version int
+	if err := pool.QueryRow(ctx, `select count(*) from outbox where event_type=$1 and payload->>'bookingId'=$2`, contract.EventReserveRoom, created.ID.String()).Scan(&outboxRows); err != nil {
+		t.Fatalf("count outbox: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `select count(*) from processed_messages where message_id=$1`, messageID).Scan(&processedRows); err != nil {
+		t.Fatalf("count processed: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `select version from booking_sagas where booking_id=$1`, created.ID).Scan(&version); err != nil {
+		t.Fatalf("query version: %v", err)
+	}
+	if outboxRows != 1 || processedRows != 1 || version != 1 {
+		t.Fatalf("outbox=%d processed=%d version=%d, want 1/1/1", outboxRows, processedRows, version)
+	}
+}
+
 func TestRepositoryAdvancePersistsCancellationReason(t *testing.T) {
 	ctx := context.Background()
 	pool := postgresPool(t, ctx)
@@ -174,7 +239,7 @@ func TestRepositoryAdvancePersistsCancellationReason(t *testing.T) {
 
 	reason := "guest_validation_failed: missing guest IDs"
 	cancelled := app.StatusCancelled
-	err = repo.Advance(ctx, created.ID, func(app.Saga, app.Booking) (app.SagaStep, bool, error) {
+	_, err = repo.Advance(ctx, uuid.New(), contract.EventGuestValidationFailed, created.ID, func(app.Saga, app.Booking) (app.SagaStep, bool, error) {
 		return app.SagaStep{
 			NextState:     app.SagaCancelled,
 			BookingStatus: &cancelled,
@@ -220,12 +285,12 @@ func TestForcedConfirmationFailureAtomicallyStartsCompensation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreatePendingSaga: %v", err)
 	}
-	if err := svc.OnGuestsValidated(ctx, contract.GuestsValidated{BookingID: created.ID.String(), GuestCount: 1}); err != nil {
+	if err := svc.OnGuestsValidated(ctx, uuid.New(), contract.GuestsValidated{BookingID: created.ID.String(), GuestCount: 1}); err != nil {
 		t.Fatalf("OnGuestsValidated: %v", err)
 	}
 
 	reservationID := uuid.New()
-	if err := svc.OnRoomReserved(ctx, contract.RoomReserved{BookingID: created.ID.String(), ReservationID: reservationID.String()}); err != nil {
+	if err := svc.OnRoomReserved(ctx, uuid.New(), contract.RoomReserved{BookingID: created.ID.String(), ReservationID: reservationID.String()}); err != nil {
 		t.Fatalf("OnRoomReserved: %v", err)
 	}
 
@@ -260,7 +325,7 @@ func TestForcedConfirmationFailureAtomicallyStartsCompensation(t *testing.T) {
 		t.Fatalf("release=%+v", release)
 	}
 
-	if err := svc.OnRoomReleased(ctx, contract.RoomReleased{
+	if err := svc.OnRoomReleased(ctx, uuid.New(), contract.RoomReleased{
 		BookingID:     created.ID.String(),
 		ReservationID: reservationID.String(),
 	}); err != nil {
