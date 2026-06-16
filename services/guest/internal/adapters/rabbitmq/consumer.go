@@ -9,12 +9,13 @@ import (
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
+	"github.com/google/uuid"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/otel/propagation"
 )
 
 type SagaHandler interface {
-	OnValidateGuests(context.Context, contract.ValidateGuests) error
+	OnValidateGuests(context.Context, uuid.UUID, contract.ValidateGuests) error
 }
 
 type Consumer struct {
@@ -65,9 +66,14 @@ func (c *Consumer) Start(ctx context.Context) error {
 func (c *Consumer) process(ctx context.Context, delivery amqp.Delivery) error {
 	ctx = withMessageContext(ctx, delivery)
 	eventType := headerString(delivery.Headers, contract.HeaderEventType)
+	messageID, err := uuid.Parse(delivery.MessageId)
+	if err != nil {
+		c.logger.ErrorContext(ctx, "guest saga command missing message id", "event_type", eventType, "error", err)
+		return delivery.Nack(false, false)
+	}
 	var lastErr error
 	for attempt := 1; attempt <= c.maxRetries; attempt++ {
-		if err := dispatch(ctx, c.handler, eventType, delivery.Body); err == nil {
+		if err := dispatch(ctx, c.handler, messageID, eventType, delivery.Body); err == nil {
 			return delivery.Ack(false)
 		} else {
 			lastErr = err
@@ -81,7 +87,7 @@ func (c *Consumer) process(ctx context.Context, delivery amqp.Delivery) error {
 	return nil
 }
 
-func dispatch(ctx context.Context, handler SagaHandler, eventType string, body []byte) error {
+func dispatch(ctx context.Context, handler SagaHandler, messageID uuid.UUID, eventType string, body []byte) error {
 	if eventType != contract.EventValidateGuests {
 		return fmt.Errorf("unsupported saga event type %q", eventType)
 	}
@@ -89,7 +95,7 @@ func dispatch(ctx context.Context, handler SagaHandler, eventType string, body [
 	if err := json.Unmarshal(body, &event); err != nil {
 		return fmt.Errorf("decode ValidateGuests: %w", err)
 	}
-	return handler.OnValidateGuests(ctx, event)
+	return handler.OnValidateGuests(ctx, messageID, event)
 }
 
 func withMessageContext(ctx context.Context, delivery amqp.Delivery) context.Context {
