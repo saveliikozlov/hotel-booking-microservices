@@ -96,15 +96,19 @@ func (r *Repository) ReleaseRoom(ctx context.Context, command app.ReleaseRoomCom
 	}
 
 	var status string
-	err = tx.QueryRow(ctx, `select status from room_reservations where booking_id=$1 for update`, command.BookingID).Scan(&status)
+	err = tx.QueryRow(ctx, `
+		select status
+		from room_reservations
+		where booking_id=$1 and id=$2
+		for update`, command.BookingID, command.ReservationID).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("no reservation for booking %s", command.BookingID)
+		return fmt.Errorf("no reservation %s for booking %s", command.ReservationID, command.BookingID)
 	}
 	if err != nil {
 		return err
 	}
 	if status == "Reserved" {
-		if _, err := tx.Exec(ctx, `update room_reservations set status='Released' where booking_id=$1`, command.BookingID); err != nil {
+		if _, err := tx.Exec(ctx, `update room_reservations set status='Released' where booking_id=$1 and id=$2`, command.BookingID, command.ReservationID); err != nil {
 			return err
 		}
 	}

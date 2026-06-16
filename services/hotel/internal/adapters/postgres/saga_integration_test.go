@@ -125,6 +125,34 @@ func TestReleaseRoomIsIdempotentOnRedelivery(t *testing.T) {
 	}
 }
 
+func TestReleaseRoomRejectsMismatchedReservationID(t *testing.T) {
+	ctx := context.Background()
+	pool := hotelSagaPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+	roomID := seedSagaRoom(t, ctx, pool, 2)
+	bookingID := uuid.New()
+
+	if err := repo.ReserveRoom(ctx, app.ReserveRoomCommand{MessageID: uuid.New(), BookingID: bookingID, RoomID: roomID, CheckIn: sagaDate(2099, 6, 1), CheckOut: sagaDate(2099, 6, 3), GuestCount: 2}); err != nil {
+		t.Fatalf("ReserveRoom: %v", err)
+	}
+
+	err := repo.ReleaseRoom(ctx, app.ReleaseRoomCommand{MessageID: uuid.New(), BookingID: bookingID, ReservationID: uuid.New()})
+	if err == nil {
+		t.Fatal("ReleaseRoom accepted mismatched reservation ID")
+	}
+
+	var status string
+	if err := pool.QueryRow(ctx, `select status from room_reservations where booking_id=$1`, bookingID).Scan(&status); err != nil {
+		t.Fatalf("query status: %v", err)
+	}
+	if status != "Reserved" {
+		t.Fatalf("status = %q, want Reserved", status)
+	}
+	if got := roomReleasedCount(t, ctx, pool, bookingID); got != 0 {
+		t.Fatalf("RoomReleased outbox rows = %d, want 0", got)
+	}
+}
+
 func reservationIDFor(t *testing.T, ctx context.Context, pool *pgxpool.Pool, bookingID uuid.UUID) uuid.UUID {
 	t.Helper()
 	var reservationID uuid.UUID
