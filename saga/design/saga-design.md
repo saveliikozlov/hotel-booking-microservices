@@ -247,9 +247,12 @@ database is provisioned and it has no local business transaction, it cannot host
 a Transactional Outbox; it publishes `NotificationSent` directly with RabbitMQ
 publisher confirms and ACKs the input only after the broker confirms the reply.
 This exception is explicit rather than claiming Notification has Outbox
-guarantees it does not implement. Durable consumer idempotency with
-`processed_messages` is handled separately in Assignment Step 4 and is not
-claimed as part of the current Step 2 implementation.
+guarantees it does not implement. Durable consumer idempotency is implemented
+with `processed_messages` tables in Booking, Guest, and Hotel. Consumers use
+the controlled RabbitMQ `message_id` propagated from the producing outbox row;
+each consumer claims the message ID in the same database transaction as the
+business effect and outgoing reply. Duplicate redeliveries are acknowledged
+without re-applying the step or compensation.
 
 ## Non-Compensatable Action
 
