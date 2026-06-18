@@ -142,6 +142,10 @@ func main() {
 		slog.Error("register outbox pending gauge", "error", err)
 		os.Exit(1)
 	}
+	if err := app.RegisterOutboxDeadGauge(otel.Meter(app.MeterName), repo.CountDead); err != nil {
+		slog.Error("register outbox dead gauge", "error", err)
+		os.Exit(1)
+	}
 	if err := app.RegisterSagaActiveGauge(otel.Meter(app.MeterName), repo.CountActiveSagas); err != nil {
 		slog.Error("register saga active gauge", "error", err)
 		os.Exit(1)
@@ -160,7 +164,7 @@ func main() {
 		Password: cfg.RabbitMQPassword,
 		Vhost:    cfg.RabbitMQVhost,
 	}
-	rabbitConn, err := amqp.Dial(rabbitURI.String())
+	rabbitConn, err := rabbitmq.Dial(rabbitURI.String(), slog.Default())
 	if err != nil {
 		slog.Error("rabbitmq connect", "error", err)
 		os.Exit(1)
@@ -176,8 +180,24 @@ func main() {
 	consumerDone := make(chan struct{})
 	go func() {
 		defer close(consumerDone)
-		if err := replyConsumer.Start(ctx); err != nil {
-			slog.Error("booking reply consumer stopped", "error", err)
+		// Restart the consumer if its channel drops (e.g. broker reconnect): the
+		// reconnecting Connection re-dials on the next Channel() call.
+		const maxBackoff = 30 * time.Second
+		backoff := time.Second
+		for {
+			err := replyConsumer.Start(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Error("booking reply consumer stopped; restarting", "error", err, "backoff", backoff)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			if backoff *= 2; backoff > maxBackoff {
+				backoff = maxBackoff
+			}
 		}
 	}()
 

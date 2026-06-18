@@ -11,10 +11,10 @@ import (
 )
 
 type Publisher struct {
-	conn *amqp.Connection
+	conn channelProvider
 }
 
-func NewPublisher(conn *amqp.Connection) *Publisher {
+func NewPublisher(conn channelProvider) *Publisher {
 	return &Publisher{conn: conn}
 }
 

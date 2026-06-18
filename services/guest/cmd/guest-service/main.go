@@ -100,19 +100,24 @@ func main() {
 	repo := postgres.NewRepository(pool)
 	service := app.NewService(repo, guestMetrics)
 
+	if err := metrics.RegisterOutboxGauges(observability.MeterName, repo.CountPending, repo.CountDead); err != nil {
+		slog.ErrorContext(ctx, "register outbox gauges", "error", err)
+		os.Exit(1)
+	}
+
 	rabbitPort, err := strconv.Atoi(cfg.RabbitMQPort)
 	if err != nil {
 		slog.ErrorContext(ctx, "invalid RABBITMQ_PORT", "value", cfg.RabbitMQPort, "error", err)
 		os.Exit(1)
 	}
-	rabbitConn, err := amqp.Dial(amqp.URI{
+	rabbitConn, err := rabbitmq.Dial(amqp.URI{
 		Scheme:   "amqp",
 		Host:     cfg.RabbitMQHost,
 		Port:     rabbitPort,
 		Username: cfg.RabbitMQUser,
 		Password: cfg.RabbitMQPassword,
 		Vhost:    cfg.RabbitMQVhost,
-	}.String())
+	}.String(), slog.Default())
 	if err != nil {
 		slog.ErrorContext(ctx, "rabbitmq connect", "error", err)
 		os.Exit(1)
@@ -124,8 +129,24 @@ func main() {
 	consumerDone := make(chan struct{})
 	go func() {
 		defer close(consumerDone)
-		if err := sagaConsumer.Start(ctx); err != nil {
-			slog.ErrorContext(ctx, "guest saga consumer stopped", "error", err)
+		// Restart on channel drop so a broker reconnect resumes consuming
+		// instead of leaving the saga command path dead until pod restart.
+		const maxBackoff = 30 * time.Second
+		backoff := time.Second
+		for {
+			err := sagaConsumer.Start(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			slog.ErrorContext(ctx, "guest saga consumer stopped; restarting", "error", err, "backoff", backoff)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			if backoff *= 2; backoff > maxBackoff {
+				backoff = maxBackoff
+			}
 		}
 	}()
 

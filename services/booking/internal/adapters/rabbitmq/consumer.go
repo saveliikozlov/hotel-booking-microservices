@@ -29,13 +29,13 @@ type Coordinator interface {
 }
 
 type Consumer struct {
-	conn        *amqp.Connection
+	conn        channelProvider
 	coordinator Coordinator
 	maxRetries  int
 	logger      *slog.Logger
 }
 
-func NewConsumer(conn *amqp.Connection, coordinator Coordinator, maxRetries int, logger *slog.Logger) *Consumer {
+func NewConsumer(conn channelProvider, coordinator Coordinator, maxRetries int, logger *slog.Logger) *Consumer {
 	if maxRetries < 1 {
 		maxRetries = contract.MaxRetries
 	}

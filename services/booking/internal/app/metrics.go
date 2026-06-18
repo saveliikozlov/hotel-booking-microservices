@@ -133,6 +133,24 @@ func RegisterOutboxPendingGauge(meter metric.Meter, count func(context.Context) 
 	return err
 }
 
+func RegisterOutboxDeadGauge(meter metric.Meter, count func(context.Context) (int64, error)) error {
+	_, err := meter.Int64ObservableGauge("outbox_dead_messages",
+		metric.WithDescription("Current number of outbox messages parked as dead after exhausting publish retries"),
+		metric.WithInt64Callback(func(ctx context.Context, observer metric.Int64Observer) error {
+			n, err := count(ctx)
+			if err != nil {
+				return err
+			}
+			observer.Observe(n, metric.WithAttributes(
+				attribute.String("team", "team-04"),
+				attribute.String("service", MeterName),
+			))
+			return nil
+		}),
+	)
+	return err
+}
+
 func RegisterSagaActiveGauge(meter metric.Meter, count func(context.Context) (int64, error)) error {
 	_, err := meter.Int64ObservableGauge("saga_active",
 		metric.WithDescription("Current number of active booking sagas"),

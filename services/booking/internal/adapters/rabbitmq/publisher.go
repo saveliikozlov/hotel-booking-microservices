@@ -20,12 +20,14 @@ const tracerName = "booking-service/rabbitmq"
 // Publisher publishes outbox messages to the contract exchange using a
 // confirm-mode channel, so Publish returns only after the broker acks.
 type Publisher struct {
-	conn *amqp.Connection
+	conn channelProvider
 }
 
 // NewPublisher wraps an established AMQP connection. The connection lifecycle
-// (dial/close) is owned by the caller.
-func NewPublisher(conn *amqp.Connection) *Publisher {
+// (dial/close) is owned by the caller. Passing a *Connection makes the
+// publisher resilient to broker drops; a raw *amqp.Connection also satisfies
+// channelProvider for tests.
+func NewPublisher(conn channelProvider) *Publisher {
 	return &Publisher{conn: conn}
 }
 

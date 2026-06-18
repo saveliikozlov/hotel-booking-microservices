@@ -10,9 +10,9 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
-type Publisher struct{ conn *amqp.Connection }
+type Publisher struct{ conn channelProvider }
 
-func NewPublisher(conn *amqp.Connection) *Publisher { return &Publisher{conn: conn} }
+func NewPublisher(conn channelProvider) *Publisher { return &Publisher{conn: conn} }
 
 func (p *Publisher) Publish(ctx context.Context, message app.OutboxMessage) error {
 	ch, err := p.conn.Channel()

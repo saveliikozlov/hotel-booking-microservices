@@ -19,13 +19,13 @@ type SagaHandler interface {
 }
 
 type Consumer struct {
-	conn       *amqp.Connection
+	conn       channelProvider
 	handler    SagaHandler
 	maxRetries int
 	logger     *slog.Logger
 }
 
-func NewConsumer(conn *amqp.Connection, handler SagaHandler, maxRetries int, logger *slog.Logger) *Consumer {
+func NewConsumer(conn channelProvider, handler SagaHandler, maxRetries int, logger *slog.Logger) *Consumer {
 	if maxRetries < 1 {
 		maxRetries = contract.MaxRetries
 	}

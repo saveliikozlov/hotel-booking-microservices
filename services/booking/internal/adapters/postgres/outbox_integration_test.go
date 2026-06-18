@@ -139,7 +139,7 @@ func TestCountPendingCountsOnlyUnpublished(t *testing.T) {
 	insertOutbox(t, ctx, pool, uuid.New(), time.Now().Add(-1*time.Minute))
 	publishedID := uuid.New()
 	insertOutbox(t, ctx, pool, publishedID, time.Now().Add(-3*time.Minute))
-	if _, err := pool.Exec(ctx, `update outbox set published_at = now() where id = $1`, publishedID); err != nil {
+	if _, err := pool.Exec(ctx, `update outbox set status = 'published', published_at = now() where id = $1`, publishedID); err != nil {
 		t.Fatalf("mark published: %v", err)
 	}
 
@@ -149,6 +149,52 @@ func TestCountPendingCountsOnlyUnpublished(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("CountPending = %d, want 2", n)
+	}
+}
+
+func outboxStatus(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id uuid.UUID) string {
+	t.Helper()
+	var status string
+	if err := pool.QueryRow(ctx, `select status from outbox where id=$1`, id).Scan(&status); err != nil {
+		t.Fatalf("query outbox status %s: %v", id, err)
+	}
+	return status
+}
+
+// A row that exhausts its publish retries must be parked as 'dead': it leaves
+// the pending set, is surfaced by CountDead, and is never re-attempted — so a
+// poison message can no longer linger forever as unpublished or be retried in
+// an infinite loop.
+func TestPublishPendingParksDeadAfterMaxRetries(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	id := uuid.New()
+	insertOutbox(t, ctx, pool, id, time.Now().Add(-time.Minute))
+	// Pre-age to one attempt below the cap so a single failure trips 'dead'.
+	if _, err := pool.Exec(ctx, `update outbox set retry_count = 9 where id = $1`, id); err != nil {
+		t.Fatalf("seed retry_count: %v", err)
+	}
+
+	pub := &fakeOutboxPublisher{failIDs: map[uuid.UUID]bool{id: true}}
+	if _, failed, err := repo.PublishPending(ctx, pub, 10); err != nil || failed != 1 {
+		t.Fatalf("PublishPending: failed=%d err=%v, want 1/nil", failed, err)
+	}
+
+	if got := outboxStatus(t, ctx, pool, id); got != "dead" {
+		t.Fatalf("status = %q, want dead", got)
+	}
+	if n, err := repo.CountPending(ctx); err != nil || n != 0 {
+		t.Fatalf("CountPending = %d err=%v, want 0/nil", n, err)
+	}
+	if n, err := repo.CountDead(ctx); err != nil || n != 1 {
+		t.Fatalf("CountDead = %d err=%v, want 1/nil", n, err)
+	}
+
+	// A dead row must not be re-attempted on the next cycle.
+	if published, _, err := repo.PublishPending(ctx, &fakeOutboxPublisher{}, 10); err != nil || published != 0 {
+		t.Fatalf("dead row re-attempted: published=%d err=%v, want 0/nil", published, err)
 	}
 }
 

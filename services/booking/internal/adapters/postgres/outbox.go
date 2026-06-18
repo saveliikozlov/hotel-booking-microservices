@@ -15,6 +15,12 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
+// outboxMaxRetries is the number of publish attempts after which a row is
+// parked as 'dead' rather than retried indefinitely. A dead row leaves the
+// pending set so the backlog gauge can reach zero, and is surfaced separately
+// via CountDead so stuck messages are visible and alertable instead of silent.
+const outboxMaxRetries = 10
+
 func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher, batchSize int) (published, failed int, err error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -29,8 +35,7 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 	rows, err := tx.Query(ctx, `
 		select id, event_type, exchange, routing_key, payload, traceparent, correlation_id
 		from outbox
-		where published_at is null
-		  and retry_count < 10
+		where status = 'pending'
 		order by created_at, id
 		limit $1
 		for update skip locked`, batchSize)
@@ -61,13 +66,26 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 				"event_type", m.EventType,
 				"error", publishErr,
 			)
-			if _, execErr := tx.Exec(ctx, `update outbox set retry_count = retry_count + 1 where id = $1`, m.ID); execErr != nil {
+			var newStatus string
+			if execErr := tx.QueryRow(ctx, `
+				update outbox
+				set retry_count = retry_count + 1,
+				    status = case when retry_count + 1 >= $2 then 'dead' else status end
+				where id = $1
+				returning status`, m.ID, outboxMaxRetries).Scan(&newStatus); execErr != nil {
 				return published, failed, execErr
+			}
+			if newStatus == "dead" {
+				correlation.Logger(publishCtx).ErrorContext(publishCtx, "outbox message dead-lettered after exhausting retries",
+					"outbox_id", m.ID,
+					"event_type", m.EventType,
+					"max_retries", outboxMaxRetries,
+				)
 			}
 			failed++
 			continue
 		}
-		if _, execErr := tx.Exec(ctx, `update outbox set published_at = $2 where id = $1`, m.ID, now); execErr != nil {
+		if _, execErr := tx.Exec(ctx, `update outbox set status = 'published', published_at = $2 where id = $1`, m.ID, now); execErr != nil {
 			return published, failed, execErr
 		}
 		correlation.Logger(publishCtx).InfoContext(publishCtx, "outbox message published",
@@ -83,9 +101,23 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 	return published, failed, nil
 }
 
+// CountPending counts only drainable rows (status 'pending'), matching the
+// PublishPending work query, so the backlog gauge falls to zero once the
+// publisher catches up. Rows parked as 'dead' are reported by CountDead.
 func (r *Repository) CountPending(ctx context.Context) (int64, error) {
 	var n int64
-	if err := r.db.QueryRow(ctx, `select count(*) from outbox where published_at is null`).Scan(&n); err != nil {
+	if err := r.db.QueryRow(ctx, `select count(*) from outbox where status = 'pending'`).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// CountDead counts rows parked after exhausting publish retries. A non-zero
+// value means messages were stranded and need operator attention (requeue or
+// discard); it should drive a Grafana alert.
+func (r *Repository) CountDead(ctx context.Context) (int64, error) {
+	var n int64
+	if err := r.db.QueryRow(ctx, `select count(*) from outbox where status = 'dead'`).Scan(&n); err != nil {
 		return 0, err
 	}
 	return n, nil
