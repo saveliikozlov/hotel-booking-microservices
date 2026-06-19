@@ -1,37 +1,48 @@
 # Hotel Booking System
 
-Small Go-based hotel booking system split into three HTTP services:
+Go-based distributed hotel booking system split into four runtime services and
+one infrastructure migrator:
 
-- `hotel-service`: hotels and rooms
-- `booking-service`: bookings, booking lifecycle, overlap rules
-- `guest-service`: guest profiles
+- `hotel-service`: hotels, rooms, and room reservations
+- `booking-service`: bookings and orchestration of the booking saga
+- `guest-service`: guest profiles and saga guest validation
+- `notification-service`: confirmation delivery after a booking is confirmed
+- `topology-migrator`: declares RabbitMQ exchanges, queues, bindings, and DLQs
 
-The project is intentionally structured as a distributed-system example, but all three services use the same PostgreSQL database in this version.
+The services use separate PostgreSQL databases and coordinate booking creation
+through RabbitMQ. Booking, Guest, and Hotel use Transactional Outboxes for
+reliable message publication. Notification is stateless and uses RabbitMQ
+publisher confirms before acknowledging commands.
 
 ## Deployment (Kubernetes / GKE)
 
-The services are deployed to a Google Kubernetes Engine cluster and are
-publicly accessible over the internet.
+The services are deployed to a Google Kubernetes Engine cluster in the
+`team-04` namespace and are publicly accessible over HTTP.
 
 Public URLs:
 
 - BookingService: `http://booking-team-04.34.116.253.250.nip.io`
 - GuestService: `http://guest-team-04.34.116.253.250.nip.io`
 - HotelService: `http://hotel-team-04.34.116.253.250.nip.io`
+- NotificationService: `http://notification-team-04.34.116.253.250.nip.io`
 
-Readiness probes (service and DB are alive):
+Readiness probes:
 
 ```bash
 curl http://booking-team-04.34.116.253.250.nip.io/readyz
 curl http://guest-team-04.34.116.253.250.nip.io/readyz
 curl http://hotel-team-04.34.116.253.250.nip.io/readyz
+curl http://notification-team-04.34.116.253.250.nip.io/readyz
 ```
+
+For Booking, Guest, and Hotel, `/readyz` checks database connectivity.
+Notification is stateless, so its readiness endpoint reports process readiness.
+All services also expose `/healthz` for liveness.
 
 ### Team
 
 - Savelii Kozlov
 - David Kovalenko
-
 
 ### How to trigger a new deploy
 
@@ -41,18 +52,21 @@ files change:
 - [.github/workflows/deploy-booking.yml](.github/workflows/deploy-booking.yml)
 - [.github/workflows/deploy-guest.yml](.github/workflows/deploy-guest.yml)
 - [.github/workflows/deploy-hotel.yml](.github/workflows/deploy-hotel.yml)
+- [.github/workflows/deploy-notification.yml](.github/workflows/deploy-notification.yml)
 
-Push to any other branch (with relevant files change) only triggers CI.
-Each workflow deploys automatically with no manual steps:
+Push to any other branch run CI when relevant files change. A qualifying push
+to `develop` also builds and deploys the affected service:
 
-1. **CI** — builds and tests the Go code (`go build`, `go fmt`, `staticcheck`,
-   `gosec`, `go test -cover`).
-2. **Build & push** — builds the Docker image and pushes it to Google Artifact
-   Registry, tagged with the commit SHA.
-3. **Deploy** — runs `helm upgrade --install` against the GKE cluster, updating
-   the Deployment image to the new SHA and waiting for the rollout to finish.
+1. **CI** - builds the module, checks formatting, runs `staticcheck`, unit and
+   integration tests, and runs `gosec`.
+2. **Build and push** - builds the service and topology-migrator images and
+   pushes commit-SHA and `latest` tags to Google Artifact Registry.
+3. **RabbitMQ topology** - runs the topology Helm release before the service
+   rollout so required exchanges, queues, bindings, and DLQs exist.
+4. **Deploy** - runs `helm upgrade --install` in `team-04`, applies database
+   migrations where enabled, updates the image, and waits for the rollout.
 
-To deploy a new version, push (or merge) your changes to `develop`:
+To deploy a new version, merge or push the changes to `develop`:
 
 ```bash
 git checkout develop
@@ -62,14 +76,17 @@ git commit -am "your change"
 git push origin develop
 ```
 
-The Kubernetes manifests live in [helm/service](helm/service); 
-per-service overrides (replica count, ports, ingress host) are in
-`services/<service>/helm-values.yaml`.
+The generic service chart lives in [helm/service](helm/service), and RabbitMQ
+topology is managed by [helm/topology](helm/topology). Per-service overrides
+are in `services/<service>/helm-values.yaml`. Maintenance mode for the stateful
+HTTP services can be changed with
+[.github/workflows/toggle-maintenance.yml](.github/workflows/toggle-maintenance.yml).
 
 ## Quick Start
 
 ### Requirements
 
+- Go 1.26 for running tests outside containers
 - Docker
 - Docker Compose
 
@@ -81,12 +98,21 @@ docker compose up --build
 
 This starts:
 
-- PostgreSQL on `localhost:5432`
+- Hotel PostgreSQL on `localhost:5431`
+- Booking PostgreSQL on `localhost:5432`
+- Guest PostgreSQL on `localhost:5433`
+- RabbitMQ on `localhost:5672`
+- RabbitMQ Management UI on `http://localhost:15672` (`guest` / `guest`)
+- OpenTelemetry Collector on `localhost:4317`
 - HotelService on `localhost:5001`
 - BookingService on `localhost:5002`
 - GuestService on `localhost:5003`
+- NotificationService on `localhost:5004`
 
-The migration container applies the schema automatically before the services start.
+Migration containers apply each service's database schema before startup. The
+topology migrator declares the RabbitMQ topology before message consumers
+start. The local OpenTelemetry Collector writes received logs, metrics, and
+traces to its debug exporter.
 
 ### Stop everything
 
@@ -94,7 +120,7 @@ The migration container applies the schema automatically before the services sta
 docker compose down
 ```
 
-To remove the database volume as well:
+To remove all three database volumes as well:
 
 ```bash
 docker compose down -v
@@ -102,13 +128,15 @@ docker compose down -v
 
 ## Swagger UI
 
-Swagger is enabled for all three services.
+Swagger is enabled for the three resource-oriented HTTP APIs:
 
 - HotelService: `http://localhost:5001/swagger`
 - BookingService: `http://localhost:5002/swagger`
 - GuestService: `http://localhost:5003/swagger`
 
 `/swagger` redirects to `/swagger/index.html`, so both forms work.
+NotificationService exposes only health endpoints and consumes saga commands
+from RabbitMQ; it has no Swagger API.
 
 ## API Overview
 
@@ -118,8 +146,9 @@ Owns:
 
 - hotels
 - rooms
+- room reservations created or released by the booking saga
 
-Main endpoints:
+Main HTTP endpoints:
 
 - `GET /api/hotels`
 - `GET /api/hotels/{id}`
@@ -132,28 +161,37 @@ Main endpoints:
 - `PUT /api/rooms/{id}`
 - `DELETE /api/rooms/{id}`
 
+Room reservation and release operations are internal saga commands consumed
+from RabbitMQ rather than public HTTP endpoints.
+
 ### GuestService
 
 Owns:
 
 - guest profiles
+- processed-message records used for idempotent saga handling
 
-Main endpoints:
+Main HTTP endpoints:
 
 - `GET /api/guests`
 - `GET /api/guests/{id}`
 - `GET /api/guests/by-email?email=...`
 - `POST /api/guests`
+- `POST /api/guests/exists`
 - `PUT /api/guests/{id}`
 - `DELETE /api/guests/{id}`
+
+Guest validation for booking creation is performed asynchronously through the
+`saga.validate-guests` command.
 
 ### BookingService
 
 Owns:
 
 - bookings
+- booking saga state
 - booking lifecycle transitions
-- booking overlap and hold rules
+- booking overlap rules
 
 Main endpoints:
 
@@ -161,54 +199,89 @@ Main endpoints:
 - `GET /api/bookings/{id}`
 - `POST /api/bookings`
 - `GET /api/bookings/availability?roomId=...&checkIn=YYYY-MM-DD&checkOut=YYYY-MM-DD`
-- `PATCH /api/bookings/{id}/confirm`
 - `PATCH /api/bookings/{id}/cancel`
 - `PATCH /api/bookings/{id}/complete`
 - `DELETE /api/bookings/{id}`
 
+`POST /api/bookings` returns `202 Accepted` with a `Pending` booking and starts
+the saga. Clients poll `GET /api/bookings/{id}` for booking and saga state.
+Confirmation is automatic; there is no public manual-confirm endpoint.
+
 ## Booking Rules
 
-- A booking is created as `Pending`.
-- Pending bookings expire after 5 minutes if not confirmed.
-- Availability is blocked by:
-  - `Confirmed` bookings
-  - non-expired `Pending` bookings
+- A booking is created as `Pending` together with saga state and an Outbox
+  command in one database transaction.
+- Booking creation synchronously reads HotelService to validate the room,
+  enforce capacity, and calculate the total price.
+- Guest validation, room reservation, confirmation notification, and saga
+  completion run asynchronously through RabbitMQ.
+- Availability is blocked by `Pending`, `Cancelling`, and `Confirmed` bookings.
 - `Cancelled`, `Expired`, and `Completed` bookings do not block availability.
-- A booking must reference:
-  - an existing room
-  - at least one existing guest
-  - a guest count that does not exceed the room capacity
+- A room reservation is created only after all guests are validated.
+- Guest or room validation failure cancels the pending booking.
+- Confirmation is the saga pivot. A failure after room reservation but before
+  confirmation triggers `ReleaseRoom` compensation.
+- Notification is post-pivot: its failure is retried or dead-lettered and never
+  cancels an already confirmed booking.
+- Duplicate saga deliveries are ignored using durable processed-message tables.
+
+The complete flow, state machine, compensation rules, and message contracts are
+documented in [saga/design/saga-design.md](saga/design/saga-design.md).
 
 ## Architecture
 
-This repository keeps one Go module with service-first folders:
+This repository is one Go module with service-first folders:
 
 - [services/hotel/cmd/hotel-service/main.go](services/hotel/cmd/hotel-service/main.go)
 - [services/booking/cmd/booking-service/main.go](services/booking/cmd/booking-service/main.go)
 - [services/guest/cmd/guest-service/main.go](services/guest/cmd/guest-service/main.go)
+- [services/notification/cmd/notification-service/main.go](services/notification/cmd/notification-service/main.go)
+- [services/topology-migrator](services/topology-migrator)
 
-Each service follows the same lightweight ports/adapters flow:
+The stateful services follow a lightweight ports/adapters structure:
 
-- `internal/app`: domain types, use cases, ports, validation
-- `internal/adapters`: Postgres repositories and HTTP clients
+- `internal/app`: domain types, use cases, ports, validation, and saga decisions
+- `internal/adapters`: PostgreSQL repositories, RabbitMQ adapters, and HTTP clients
 - `internal/transport/http`: HTTP handlers and error mapping
 
-Shared infrastructure lives under [shared/platform](shared/platform).
+Shared infrastructure and message contracts live under [shared](shared).
 
-Cross-service calls are synchronous HTTP:
+BookingService is the saga orchestrator. It owns `booking_sagas`, sends commands,
+and advances the state machine from reply events. GuestService validates guests
+from its own database, HotelService reserves or releases rooms in its own
+database, and NotificationService performs the post-confirmation action.
 
-- BookingService calls HotelService for room details.
-- BookingService calls GuestService to validate guests.
+The only synchronous cross-service business call is BookingService reading room
+reference data from HotelService before the saga starts. Saga steps do not read
+peer services synchronously; commands carry the data each participant needs.
+
+Booking, Guest, and Hotel publish saga events with Transactional Outboxes. Their
+RabbitMQ connections reconnect after broker interruptions, consumers restart
+with exponential backoff, and publisher-confirm failures are retried. Outbox
+rows are `pending`, `published`, or `dead`; rows are parked as `dead` after ten
+failed publish attempts and exposed separately for operator recovery. Consumer
+failures are retried and then routed to service-specific DLQs.
+
+OpenTelemetry propagates trace and correlation context across HTTP, PostgreSQL,
+RabbitMQ, Outbox publication, and saga processing. The repository includes
+Grafana dashboards for service telemetry, messaging health, and saga progress
+under [observability](observability).
 
 ## Database
 
-Each service owns its own database schema and migrations:
+Each stateful service owns a separate PostgreSQL database and migration history:
 
 - HotelService: [services/hotel/migrations](services/hotel/migrations)
 - GuestService: [services/guest/migrations](services/guest/migrations)
 - BookingService: [services/booking/migrations](services/booking/migrations)
 
-Prices are stored in cents as integers.
+In Kubernetes, connection strings come from the `hotel-db`, `guest-db`, and
+`booking-db` Secrets. In Docker Compose, each database runs in its own Postgres
+container and volume. NotificationService is stateless and has no database.
+
+Booking owns bookings and saga state, Hotel owns room reservations, and each
+stateful message producer owns its Outbox and processed-message records. Prices
+are stored as integer cents.
 
 ## Running Tests
 
@@ -221,7 +294,8 @@ go test ./...
 Integration tests:
 
 ```bash
-go test -tags=integration ./...
+go test -tags=integration -p 1 ./...
 ```
 
-The integration tests use Testcontainers and require Docker.
+Integration tests use Testcontainers for PostgreSQL and RabbitMQ and require
+Docker. CI additionally runs formatting checks, `staticcheck`, and `gosec`.
