@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/hotel/internal/migrate"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -68,6 +70,120 @@ func TestReserveRoomIsIdempotentOnRedelivery(t *testing.T) {
 	}
 	if reservations != 1 || replies != 1 || processed != 1 {
 		t.Fatalf("reservations=%d replies=%d processed=%d, want 1/1/1", reservations, replies, processed)
+	}
+}
+
+func TestReserveRoomConcurrentDuplicateCommitsOneSideEffect(t *testing.T) {
+	setupCtx := context.Background()
+	pool := hotelSagaPool(t, setupCtx)
+	repo := postgres.NewRepository(pool)
+	roomID := seedSagaRoom(t, setupCtx, pool, 2)
+	bookingID := uuid.New()
+	command := app.ReserveRoomCommand{MessageID: uuid.New(), BookingID: bookingID, RoomID: roomID, CheckIn: sagaDate(2099, 6, 1), CheckOut: sagaDate(2099, 6, 3), GuestCount: 2}
+
+	// Hold the room lock so the first delivery keeps its message claim open
+	// while the duplicate attempts to claim the same message ID.
+	blocker, err := pool.Begin(setupCtx)
+	if err != nil {
+		t.Fatalf("begin room-lock blocker: %v", err)
+	}
+	defer func() { _ = blocker.Rollback(context.Background()) }()
+	if _, err := blocker.Exec(setupCtx, `select pg_advisory_xact_lock(hashtextextended($1::text, 0))`, roomID); err != nil {
+		t.Fatalf("lock room for concurrency test: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(setupCtx, 10*time.Second)
+	defer cancel()
+
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- repo.ReserveRoom(ctx, command) }()
+	waitForPostgresLockWait(t, ctx, pool, "pg_advisory_xact_lock")
+	t.Logf("delivery A claimed message_id=%s and is waiting on the room lock", command.MessageID)
+
+	duplicateDone := make(chan error, 1)
+	go func() { duplicateDone <- repo.ReserveRoom(ctx, command) }()
+	waitForPostgresLockWait(t, ctx, pool, "insert into processed_messages")
+	t.Logf("delivery B with the same message_id=%s is waiting on delivery A's atomic claim", command.MessageID)
+
+	if err := blocker.Rollback(ctx); err != nil {
+		t.Fatalf("release room-lock blocker: %v", err)
+	}
+	waitForConcurrentResult(t, ctx, "delivery A", firstDone)
+	waitForConcurrentResult(t, ctx, "delivery B", duplicateDone)
+
+	var reservations, replies, processed int
+	if err := pool.QueryRow(ctx, `select count(*) from room_reservations where booking_id=$1`, bookingID).Scan(&reservations); err != nil {
+		t.Fatalf("count reservations: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `select count(*) from outbox where event_type=$1 and payload->>'bookingId'=$2`, contract.EventRoomReserved, bookingID.String()).Scan(&replies); err != nil {
+		t.Fatalf("count replies: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `select count(*) from processed_messages where message_id=$1`, command.MessageID).Scan(&processed); err != nil {
+		t.Fatalf("count processed: %v", err)
+	}
+	if reservations != 1 || replies != 1 || processed != 1 {
+		t.Fatalf("reservations=%d replies=%d processed=%d, want 1/1/1", reservations, replies, processed)
+	}
+	t.Logf("RESULT message_id=%s concurrent_deliveries=2 handler_errors=0 processed_messages=%d reservations=%d outbox_replies=%d", command.MessageID, processed, reservations, replies)
+}
+
+func TestConcurrentProcessedMessageConflictReturnsErrNoRows(t *testing.T) {
+	setupCtx := context.Background()
+	pool := hotelSagaPool(t, setupCtx)
+	messageID := uuid.New()
+
+	winnerTx, err := pool.Begin(setupCtx)
+	if err != nil {
+		t.Fatalf("begin winner transaction: %v", err)
+	}
+	defer func() { _ = winnerTx.Rollback(context.Background()) }()
+
+	var claimed uuid.UUID
+	if err := winnerTx.QueryRow(setupCtx, `
+		insert into processed_messages (message_id, message_type)
+		values ($1,$2)
+		on conflict (message_id) do nothing
+		returning message_id`, messageID, contract.EventReserveRoom).Scan(&claimed); err != nil {
+		t.Fatalf("winner claim: %v", err)
+	}
+	if claimed != messageID {
+		t.Fatalf("winner claimed message_id=%s, want %s", claimed, messageID)
+	}
+
+	ctx, cancel := context.WithTimeout(setupCtx, 10*time.Second)
+	defer cancel()
+	duplicateDone := make(chan error, 1)
+	go func() {
+		duplicateTx, beginErr := pool.Begin(ctx)
+		if beginErr != nil {
+			duplicateDone <- beginErr
+			return
+		}
+		defer func() { _ = duplicateTx.Rollback(context.Background()) }()
+
+		var duplicateClaim uuid.UUID
+		duplicateDone <- duplicateTx.QueryRow(ctx, `
+			insert into processed_messages (message_id, message_type)
+			values ($1,$2)
+			on conflict (message_id) do nothing
+			returning message_id`, messageID, contract.EventReserveRoom).Scan(&duplicateClaim)
+	}()
+
+	waitForPostgresLockWait(t, ctx, pool, "insert into processed_messages")
+	t.Logf("duplicate transaction is waiting on uncommitted message_id=%s", messageID)
+	if err := winnerTx.Commit(ctx); err != nil {
+		t.Fatalf("commit winner transaction: %v", err)
+	}
+
+	var duplicateErr error
+	select {
+	case duplicateErr = <-duplicateDone:
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for duplicate claim: %v", ctx.Err())
+	}
+	t.Logf("duplicate QueryRow.Scan returned error_type=%T error=%q errors.Is(err, pgx.ErrNoRows)=%t", duplicateErr, duplicateErr, errors.Is(duplicateErr, pgx.ErrNoRows))
+	if !errors.Is(duplicateErr, pgx.ErrNoRows) {
+		t.Fatalf("duplicate claim error=%v, want pgx.ErrNoRows", duplicateErr)
 	}
 }
 
@@ -199,6 +315,44 @@ func roomReleasedCount(t *testing.T, ctx context.Context, pool *pgxpool.Pool, bo
 		t.Fatalf("count released: %v", err)
 	}
 	return count
+}
+
+func waitForPostgresLockWait(t *testing.T, ctx context.Context, pool *pgxpool.Pool, queryFragment string) {
+	t.Helper()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting int
+		if err := pool.QueryRow(ctx, `
+			select count(*)
+			from pg_stat_activity
+			where datname=current_database()
+			  and pid <> pg_backend_pid()
+			  and wait_event_type='Lock'
+			  and query ilike '%' || $1 || '%'`, queryFragment).Scan(&waiting); err != nil {
+			t.Fatalf("inspect PostgreSQL lock waits for %q: %v", queryFragment, err)
+		}
+		if waiting > 0 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for PostgreSQL lock on query containing %q: %v", queryFragment, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func waitForConcurrentResult(t *testing.T, ctx context.Context, delivery string, result <-chan error) {
+	t.Helper()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("%s: %v", delivery, err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for %s: %v", delivery, ctx.Err())
+	}
 }
 
 func assertHotelReply(t *testing.T, ctx context.Context, pool *pgxpool.Pool, bookingID uuid.UUID, wantType string) []byte {
