@@ -1,10 +1,12 @@
 package cdc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 )
@@ -13,6 +15,8 @@ type sourceStub struct {
 	messages    []Message
 	fetchErr    error
 	commitErr   error
+	commitErrs  []error
+	commitHook  func()
 	events      []string
 	fetchCalls  int
 	commitCalls int
@@ -21,6 +25,11 @@ type sourceStub struct {
 
 func (s *sourceStub) FetchMessage(ctx context.Context) (Message, error) {
 	s.fetchCalls++
+	select {
+	case <-ctx.Done():
+		return Message{}, ctx.Err()
+	default:
+	}
 	if len(s.messages) == 0 {
 		if s.fetchErr != nil {
 			return Message{}, s.fetchErr
@@ -37,6 +46,17 @@ func (s *sourceStub) FetchMessage(ctx context.Context) (Message, error) {
 func (s *sourceStub) CommitMessage(context.Context, Message) error {
 	s.commitCalls++
 	s.events = append(s.events, "commit")
+	if len(s.commitErrs) > 0 {
+		err := s.commitErrs[0]
+		s.commitErrs = s.commitErrs[1:]
+		if err == nil && s.commitHook != nil {
+			s.commitHook()
+		}
+		return err
+	}
+	if s.commitErr == nil && s.commitHook != nil {
+		s.commitHook()
+	}
 	return s.commitErr
 }
 
@@ -53,10 +73,11 @@ func (f projectorFunc) Project(ctx context.Context, message Message) error {
 
 func validConfig() Config {
 	return Config{
-		Brokers:  []string{"kafka.cdc.svc.cluster.local:9092"},
-		Topic:    "team-04.hotel.public.rooms",
-		GroupID:  "team-04-booking-room-replica",
-		ClientID: "booking-service",
+		Brokers:      []string{"kafka.cdc.svc.cluster.local:9092"},
+		Topic:        "team-04.hotel.public.rooms",
+		GroupID:      "team-04-booking-room-replica",
+		ClientID:     "booking-service",
+		RetryBackoff: time.Millisecond,
 	}
 }
 
@@ -113,38 +134,143 @@ func TestConsumerProjectsBeforeCommitting(t *testing.T) {
 	}
 }
 
-func TestConsumerDoesNotCommitFailedProjection(t *testing.T) {
+func TestConsumerRetriesSameMessageBeforeCommitting(t *testing.T) {
 	projectErr := errors.New("database unavailable")
 	source := &sourceStub{messages: []Message{{Topic: "rooms", Partition: 0, Offset: 7}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	source.commitHook = cancel
+	attempts := 0
 	consumer := newConsumer(validConfig(), source, projectorFunc(func(context.Context, Message) error {
-		return projectErr
+		attempts++
+		if attempts == 1 {
+			return projectErr
+		}
+		return nil
 	}), slog.New(slog.NewTextHandler(io.Discard, nil)))
 
-	err := consumer.Run(context.Background())
-	if !errors.Is(err, projectErr) {
-		t.Fatalf("Run error = %v, want %v", err, projectErr)
+	if err := consumer.Run(ctx); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("projection attempts = %d, want 2", attempts)
+	}
+	if source.fetchCalls != 2 {
+		// One fetch obtains the message and the second observes cancellation.
+		t.Fatalf("fetch calls = %d, want 2", source.fetchCalls)
+	}
+	if source.commitCalls != 1 {
+		t.Fatalf("commit calls = %d, want 1", source.commitCalls)
+	}
+}
+
+func TestConsumerRetriesCommitWithoutProjectingAgain(t *testing.T) {
+	commitErr := errors.New("commit unavailable")
+	ctx, cancel := context.WithCancel(context.Background())
+	source := &sourceStub{
+		messages:   []Message{{Topic: "rooms", Offset: 7}, {Topic: "rooms", Offset: 8}},
+		commitErrs: []error{commitErr, nil},
+		commitHook: cancel,
+	}
+	projections := 0
+	consumer := newConsumer(validConfig(), source, projectorFunc(func(context.Context, Message) error {
+		projections++
+		return nil
+	}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	if err := consumer.Run(ctx); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if projections != 1 {
+		t.Fatalf("projections = %d, want 1", projections)
+	}
+	if source.commitCalls != 2 {
+		t.Fatalf("commit calls = %d, want 2", source.commitCalls)
+	}
+	if len(source.messages) != 1 || source.messages[0].Offset != 8 {
+		t.Fatalf("consumer advanced before commit succeeded: %+v", source.messages)
+	}
+}
+
+func TestConsumerCancellationStopsProjectionRetriesWithoutCommit(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	source := &sourceStub{messages: []Message{{Topic: "rooms", Partition: 1, Offset: 12}}}
+	attempts := 0
+	cfg := validConfig()
+	cfg.RetryBackoff = time.Millisecond
+	consumer := newConsumer(cfg, source, projectorFunc(func(context.Context, Message) error {
+		attempts++
+		if attempts == 2 {
+			cancel()
+		}
+		return errors.New("still unavailable")
+	}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	if err := consumer.Run(ctx); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("projection attempts = %d, want 2", attempts)
 	}
 	if source.commitCalls != 0 {
 		t.Fatalf("commit calls = %d, want 0", source.commitCalls)
 	}
 }
 
-func TestConsumerDoesNotFetchNextMessageAfterCommitFailure(t *testing.T) {
-	commitErr := errors.New("commit unavailable")
-	source := &sourceStub{
-		messages:  []Message{{Offset: 7}, {Offset: 8}},
-		commitErr: commitErr,
-	}
-	consumer := newConsumer(validConfig(), source, projectorFunc(func(context.Context, Message) error {
-		return nil
+func TestConsumerCancellationInterruptsRetryBackoff(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	projectionFailed := make(chan struct{})
+	source := &sourceStub{messages: []Message{{Topic: "rooms", Offset: 22}}}
+	cfg := validConfig()
+	cfg.RetryBackoff = time.Hour
+	consumer := newConsumer(cfg, source, projectorFunc(func(context.Context, Message) error {
+		close(projectionFailed)
+		return errors.New("projection failed")
 	}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	done := make(chan error, 1)
+	go func() { done <- consumer.Run(ctx) }()
 
-	err := consumer.Run(context.Background())
-	if !errors.Is(err, commitErr) {
-		t.Fatalf("Run error = %v, want %v", err, commitErr)
+	<-projectionFailed
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("consumer did not stop during retry backoff")
 	}
-	if source.fetchCalls != 1 {
-		t.Fatalf("fetch calls = %d, want 1", source.fetchCalls)
+}
+
+func TestProjectionRetryLogContainsMessageMetadata(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	source := &sourceStub{messages: []Message{{Topic: "rooms", Partition: 3, Offset: 29}}}
+	source.commitHook = cancel
+	attempts := 0
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, nil))
+	consumer := newConsumer(validConfig(), source, projectorFunc(func(context.Context, Message) error {
+		attempts++
+		if attempts == 1 {
+			return errors.New("temporary failure")
+		}
+		return nil
+	}), logger)
+
+	if err := consumer.Run(ctx); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	logOutput := output.String()
+	for _, field := range []string{
+		`"msg":"cdc projection failed; retrying"`,
+		`"topic":"rooms"`,
+		`"partition":3`,
+		`"offset":29`,
+		`"group_id":"team-04-booking-room-replica"`,
+		`"attempt":1`,
+	} {
+		if !strings.Contains(logOutput, field) {
+			t.Errorf("retry log does not contain %s: %s", field, logOutput)
+		}
 	}
 }
 

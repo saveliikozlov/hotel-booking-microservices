@@ -58,6 +58,7 @@ func NewConsumer(config Config, projector Projector, logger *slog.Logger) (*Cons
 }
 
 func newConsumer(config Config, source messageSource, projector Projector, logger *slog.Logger) *Consumer {
+	config = config.withDefaults()
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -90,18 +91,17 @@ func (c *Consumer) Run(ctx context.Context) (runErr error) {
 			return fmt.Errorf("fetch cdc message: %w", err)
 		}
 
-		if err := c.projector.Project(ctx, message); err != nil {
-			c.logger.ErrorContext(ctx, "cdc projection failed",
-				"topic", message.Topic,
-				"partition", message.Partition,
-				"offset", message.Offset,
-				"group_id", c.config.GroupID,
-				"error", err,
-			)
-			return fmt.Errorf("project cdc message at %s/%d/%d: %w", message.Topic, message.Partition, message.Offset, err)
+		if err := c.projectWithRetry(ctx, message); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return nil
+			}
+			return err
 		}
-		if err := c.source.CommitMessage(ctx, message); err != nil {
-			return fmt.Errorf("commit cdc message at %s/%d/%d: %w", message.Topic, message.Partition, message.Offset, err)
+		if err := c.commitWithRetry(ctx, message); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return nil
+			}
+			return err
 		}
 
 		c.logger.InfoContext(ctx, "cdc message projected and committed",
@@ -110,5 +110,62 @@ func (c *Consumer) Run(ctx context.Context) (runErr error) {
 			"offset", message.Offset,
 			"group_id", c.config.GroupID,
 		)
+	}
+}
+
+func (c *Consumer) projectWithRetry(ctx context.Context, message Message) error {
+	for attempt := 1; ; attempt++ {
+		err := c.projector.Project(ctx, message)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		c.logger.WarnContext(ctx, "cdc projection failed; retrying",
+			"topic", message.Topic,
+			"partition", message.Partition,
+			"offset", message.Offset,
+			"group_id", c.config.GroupID,
+			"attempt", attempt,
+			"error", err,
+		)
+		if err := c.waitForRetry(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+func (c *Consumer) commitWithRetry(ctx context.Context, message Message) error {
+	for attempt := 1; ; attempt++ {
+		err := c.source.CommitMessage(ctx, message)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		c.logger.WarnContext(ctx, "cdc offset commit failed; retrying",
+			"topic", message.Topic,
+			"partition", message.Partition,
+			"offset", message.Offset,
+			"group_id", c.config.GroupID,
+			"attempt", attempt,
+			"error", err,
+		)
+		if err := c.waitForRetry(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+func (c *Consumer) waitForRetry(ctx context.Context) error {
+	timer := time.NewTimer(c.config.RetryBackoff)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
