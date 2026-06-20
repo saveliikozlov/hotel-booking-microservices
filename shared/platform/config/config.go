@@ -10,7 +10,6 @@ import (
 type BookingConfig struct {
 	Port             string
 	DatabaseURL      string
-	GuestServiceURL  string
 	OtelEndpoint     string
 	RabbitMQHost     string
 	RabbitMQPort     string
@@ -59,7 +58,6 @@ func LoadBooking() (BookingConfig, error) {
 	cfg := BookingConfig{
 		Port:             getenv("PORT", "8080"),
 		DatabaseURL:      os.Getenv("DATABASE_URL"),
-		GuestServiceURL:  os.Getenv("GUEST_SERVICE_URL"),
 		OtelEndpoint:     os.Getenv("OTEL_ENDPOINT"),
 		RabbitMQHost:     getenv("RABBITMQ_HOST", "localhost"),
 		RabbitMQPort:     getenv("RABBITMQ_PORT", "5672"),
@@ -73,9 +71,6 @@ func LoadBooking() (BookingConfig, error) {
 	}
 	if cfg.DatabaseURL == "" {
 		return BookingConfig{}, fmt.Errorf("DATABASE_URL is required")
-	}
-	if cfg.GuestServiceURL == "" {
-		return BookingConfig{}, fmt.Errorf("GUEST_SERVICE_URL is required")
 	}
 	if cfg.OtelEndpoint == "" {
 		return BookingConfig{}, fmt.Errorf("OTEL_ENDPOINT is required")

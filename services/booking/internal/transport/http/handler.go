@@ -210,10 +210,8 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "guest count exceeds room capacity")
 	case errors.Is(err, app.ErrGuestMissing):
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "guest not found")
-	case errors.Is(err, app.ErrHotelService):
-		httpjson.WriteError(w, http.StatusBadGateway, "downstream_error", "hotel service unavailable")
-	case errors.Is(err, app.ErrGuestService):
-		httpjson.WriteError(w, http.StatusBadGateway, "downstream_error", "guest service unavailable")
+	case errors.Is(err, app.ErrRoomReplicaUnavailable):
+		httpjson.WriteError(w, http.StatusServiceUnavailable, "replica_unavailable", "room replica unavailable")
 	case errors.Is(err, app.ErrConflict):
 		httpjson.WriteError(w, http.StatusConflict, "booking_conflict", "room is not available for the requested date range")
 	case errors.Is(err, app.ErrReferenced):

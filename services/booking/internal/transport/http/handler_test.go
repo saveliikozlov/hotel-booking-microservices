@@ -91,6 +91,22 @@ func TestCreateReturns202WithLocation(t *testing.T) {
 	}
 }
 
+func TestCreateReturnsServiceUnavailableWhenRoomReplicaFails(t *testing.T) {
+	router := NewRouter(&fakeService{createErr: app.ErrRoomReplicaUnavailable})
+	body := `{"roomId":"` + uuid.NewString() + `","guestIds":["` + uuid.NewString() + `"],"checkInDate":"2099-06-01","checkOutDate":"2099-06-03"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
+	}
+	if !strings.Contains(rec.Body.String(), `"code":"replica_unavailable"`) {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
 func TestGetReturnsSagaView(t *testing.T) {
 	bookingID := uuid.New()
 	sagaState := app.SagaReservingRoom
@@ -127,6 +143,7 @@ func TestGetReturnsSagaView(t *testing.T) {
 
 type fakeService struct {
 	createResult      app.Booking
+	createErr         error
 	getViewResult     app.Booking
 	getViewSagaResult *app.SagaView
 }
@@ -136,7 +153,7 @@ func (f *fakeService) GetView(context.Context, uuid.UUID) (app.Booking, *app.Sag
 	return f.getViewResult, f.getViewSagaResult, nil
 }
 func (f *fakeService) Create(_ context.Context, _ app.CreateBookingArgs) (app.Booking, error) {
-	return f.createResult, nil
+	return f.createResult, f.createErr
 }
 func (f *fakeService) Availability(context.Context, app.CheckAvailabilityArgs) (app.Availability, error) {
 	return app.Availability{}, nil

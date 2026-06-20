@@ -211,7 +211,7 @@ Confirmation is automatic; there is no public manual-confirm endpoint.
 
 - A booking is created as `Pending` together with saga state and an Outbox
   command in one database transaction.
-- Booking creation synchronously reads HotelService to validate the room,
+- Booking creation reads the local `room_replica` table to validate the room,
   enforce capacity, and calculate the total price.
 - Guest validation, room reservation, confirmation notification, and saga
   completion run asynchronously through RabbitMQ.
@@ -251,9 +251,14 @@ and advances the state machine from reply events. GuestService validates guests
 from its own database, HotelService reserves or releases rooms in its own
 database, and NotificationService performs the post-confirmation action.
 
-The only synchronous cross-service business call is BookingService reading room
-reference data from HotelService before the saga starts. Saga steps do not read
-peer services synchronously; commands carry the data each participant needs.
+BookingService no longer reads HotelService synchronously. Debezium streams room
+changes from the Hotel database through Kafka, and BookingService projects them
+into its own `room_replica` table. Saga steps also avoid synchronous peer reads;
+commands carry the data each participant needs.
+
+Room reads are eventually consistent. During cold start, a room that has not
+yet arrived in `room_replica` is returned as `404`; there is no HTTP fallback to
+HotelService. Replica database failures return `503 replica_unavailable`.
 
 Booking, Guest, and Hotel publish saga events with Transactional Outboxes. Their
 RabbitMQ connections reconnect after broker interruptions, consumers restart
@@ -281,7 +286,8 @@ container and volume. NotificationService is stateless and has no database.
 
 Booking owns bookings and saga state, Hotel owns room reservations, and each
 stateful message producer owns its Outbox and processed-message records. Prices
-are stored as integer cents.
+are stored as integer cents. BookingService additionally owns the
+LSN-guarded `room_replica` read model populated from Kafka CDC messages.
 
 ## Running Tests
 

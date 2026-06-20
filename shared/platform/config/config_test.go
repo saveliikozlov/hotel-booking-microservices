@@ -9,8 +9,17 @@ import (
 func setBookingRequiredEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
-	t.Setenv("GUEST_SERVICE_URL", "http://guest")
 	t.Setenv("OTEL_ENDPOINT", "otel:4317")
+}
+
+func TestLoadBookingDoesNotRequireServiceURLs(t *testing.T) {
+	setBookingRequiredEnv(t)
+	t.Setenv("GUEST_SERVICE_URL", "")
+	t.Setenv("HOTEL_SERVICE_URL", "")
+
+	if _, err := config.LoadBooking(); err != nil {
+		t.Fatalf("LoadBooking requires a synchronous service URL: %v", err)
+	}
 }
 
 func TestLoadBookingRabbitMQDefaults(t *testing.T) {

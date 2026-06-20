@@ -21,8 +21,6 @@ env:
     value: "5002"
   - name: MAINTENANCE_MODE
     value: "false"
-  - name: GUEST_SERVICE_URL
-    value: "http://guest-service"
   - name: OTEL_ENDPOINT
     value: "otel-collector-opentelemetry-collector.team-04.svc.cluster.local:4317"
   - name: RABBITMQ_HOST

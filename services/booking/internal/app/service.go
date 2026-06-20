@@ -15,13 +15,12 @@ import (
 )
 
 var (
-	ErrGuestCapacityExceeded = errors.New("guest count exceeds room capacity")
-	ErrGuestMissing          = errors.New("guest not found")
-	ErrHotelService          = errors.New("hotel service unavailable")
-	ErrGuestService          = errors.New("guest service unavailable")
-	ErrNotFound              = errors.New("not found")
-	ErrConflict              = errors.New("booking conflict")
-	ErrReferenced            = errors.New("record is referenced")
+	ErrGuestCapacityExceeded  = errors.New("guest count exceeds room capacity")
+	ErrGuestMissing           = errors.New("guest not found")
+	ErrRoomReplicaUnavailable = errors.New("room replica unavailable")
+	ErrNotFound               = errors.New("not found")
+	ErrConflict               = errors.New("booking conflict")
+	ErrReferenced             = errors.New("record is referenced")
 )
 
 type Store interface {
@@ -72,15 +71,13 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 	if msg != "" {
 		return Booking{}, ValidationError{Message: msg}
 	}
-	downstreamCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	room, err := s.roomReader.GetRoom(downstreamCtx, args.RoomID)
+	room, err := s.roomReader.GetRoom(ctx, args.RoomID)
 	if errors.Is(err, ErrNotFound) {
 		return Booking{}, ErrNotFound
 	}
 	if err != nil {
-		correlation.Logger(ctx).ErrorContext(ctx, "hotel service unavailable", "room_id", args.RoomID.String(), "error", err)
-		return Booking{}, ErrHotelService
+		correlation.Logger(ctx).ErrorContext(ctx, "room replica unavailable", "room_id", args.RoomID.String(), "error", err)
+		return Booking{}, errors.Join(ErrRoomReplicaUnavailable, err)
 	}
 	if len(args.GuestIDs) > room.MaxGuests {
 		correlation.Logger(ctx).WarnContext(ctx, "guest capacity exceeded", "room_id", args.RoomID.String(), "guest_count", len(args.GuestIDs), "max_guests", room.MaxGuests)
@@ -111,12 +108,10 @@ func (s *Service) Availability(ctx context.Context, args CheckAvailabilityArgs) 
 	if args.RoomID == uuid.Nil {
 		return Availability{}, ValidationError{Message: "roomId is required"}
 	}
-	downstreamCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if _, err := s.roomReader.GetRoom(downstreamCtx, args.RoomID); errors.Is(err, ErrNotFound) {
+	if _, err := s.roomReader.GetRoom(ctx, args.RoomID); errors.Is(err, ErrNotFound) {
 		return Availability{}, ErrNotFound
 	} else if err != nil {
-		return Availability{}, ErrHotelService
+		return Availability{}, errors.Join(ErrRoomReplicaUnavailable, err)
 	}
 	overlap, err := s.repo.HasActiveOverlap(ctx, args.RoomID, checkIn, checkOut)
 	if err != nil {
