@@ -22,12 +22,12 @@ import (
 const tracerName = "notification-service/rabbitmq"
 
 type Handler interface {
-	Handle(context.Context, contract.BookingCreated) error
+	Handle(context.Context, contract.BookingConfirmed) error
 }
 
-type HandlerFunc func(context.Context, contract.BookingCreated) error
+type HandlerFunc func(context.Context, contract.BookingConfirmed) error
 
-func (f HandlerFunc) Handle(ctx context.Context, event contract.BookingCreated) error {
+func (f HandlerFunc) Handle(ctx context.Context, event contract.BookingConfirmed) error {
 	return f(ctx, event)
 }
 
@@ -69,12 +69,12 @@ func (c *Consumer) Start(ctx context.Context) error {
 	if err := ch.Qos(1, 0, false); err != nil {
 		return fmt.Errorf("set qos: %w", err)
 	}
-	deliveries, err := ch.Consume(contract.Queue, "", false, false, false, false, nil)
+	deliveries, err := ch.Consume(contract.NotificationCommandsQueue, "", false, false, false, false, nil)
 	if err != nil {
-		return fmt.Errorf("consume %q: %w", contract.Queue, err)
+		return fmt.Errorf("consume %q: %w", contract.NotificationCommandsQueue, err)
 	}
 
-	c.logger.InfoContext(ctx, "notification consumer started", "queue", contract.Queue)
+	c.logger.InfoContext(ctx, "notification consumer started", "queue", contract.NotificationCommandsQueue)
 	for {
 		select {
 		case <-ctx.Done():
@@ -94,7 +94,7 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 	startedAt := time.Now()
 	deliveryCtx := withCorrelation(ctx, delivery)
 	deliveryCtx = propagation.TraceContext{}.Extract(deliveryCtx, headerCarrier(delivery.Headers))
-	deliveryCtx, span := otel.Tracer(tracerName).Start(deliveryCtx, "rabbitmq consume booking.created",
+	deliveryCtx, span := otel.Tracer(tracerName).Start(deliveryCtx, "rabbitmq consume "+contract.EventBookingConfirmed,
 		trace.WithSpanKind(trace.SpanKindConsumer),
 		trace.WithAttributes(consumeAttributes(delivery)...),
 	)
@@ -116,7 +116,7 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 		}
 		lastErr = err
 		c.logger.WarnContext(deliveryCtx, "notification message processing failed",
-			"queue", contract.Queue,
+			"queue", contract.NotificationCommandsQueue,
 			"attempt", attempt,
 			"maxRetries", c.maxRetries,
 			"error", err,
@@ -132,7 +132,7 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 	c.metrics.RecordProcessingDuration(deliveryCtx, time.Since(startedAt))
 	c.metrics.AddDeadLettered(deliveryCtx, 1)
 	c.logger.ErrorContext(deliveryCtx, "notification message dead-lettered",
-		"queue", contract.Queue,
+		"queue", contract.NotificationCommandsQueue,
 		"error", lastErr,
 	)
 	return nil
@@ -141,7 +141,7 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 func consumeAttributes(delivery amqp.Delivery) []attribute.KeyValue {
 	return []attribute.KeyValue{
 		attribute.String("messaging.system", "rabbitmq"),
-		attribute.String("messaging.destination.name", contract.Queue),
+		attribute.String("messaging.destination.name", contract.NotificationCommandsQueue),
 		attribute.String("messaging.operation", "process"),
 		attribute.String("messaging.message.id", delivery.MessageId),
 	}
@@ -170,14 +170,14 @@ func (c headerCarrier) Keys() []string {
 	return keys
 }
 
-func decodeDelivery(delivery amqp.Delivery) (contract.BookingCreated, error) {
+func decodeDelivery(delivery amqp.Delivery) (contract.BookingConfirmed, error) {
 	eventType := headerString(delivery.Headers, contract.HeaderEventType)
-	if eventType != contract.EventType {
-		return contract.BookingCreated{}, fmt.Errorf("unexpected event_type %q", eventType)
+	if eventType != contract.EventBookingConfirmed {
+		return contract.BookingConfirmed{}, fmt.Errorf("unexpected event_type %q", eventType)
 	}
-	var event contract.BookingCreated
+	var event contract.BookingConfirmed
 	if err := json.Unmarshal(delivery.Body, &event); err != nil {
-		return contract.BookingCreated{}, fmt.Errorf("decode booking event: %w", err)
+		return contract.BookingConfirmed{}, fmt.Errorf("decode booking event: %w", err)
 	}
 	return event, nil
 }

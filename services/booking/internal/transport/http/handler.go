@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/httpjson"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
@@ -15,10 +16,9 @@ import (
 
 type Service interface {
 	List(ctx context.Context, page pagination.Page) ([]app.Booking, error)
-	Get(ctx context.Context, id uuid.UUID) (app.Booking, error)
+	GetView(ctx context.Context, id uuid.UUID) (app.Booking, *app.SagaView, error)
 	Create(ctx context.Context, args app.CreateBookingArgs) (app.Booking, error)
 	Availability(ctx context.Context, args app.CheckAvailabilityArgs) (app.Availability, error)
-	Confirm(ctx context.Context, id uuid.UUID) (app.Booking, error)
 	Cancel(ctx context.Context, id uuid.UUID) (app.Booking, error)
 	Complete(ctx context.Context, id uuid.UUID) (app.Booking, error)
 	Delete(ctx context.Context, id uuid.UUID) error
@@ -59,24 +59,28 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 // @Tags bookings
 // @Produce json
 // @Param id path string true "Booking ID"
-// @Success 200 {object} app.Booking
+// @Success 200 {object} BookingView
 // @Router /api/bookings/{id} [get]
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseID(w, r)
 	if !ok {
 		return
 	}
-	booking, err := h.service.Get(r.Context(), id)
-	writeResult(w, r, booking, err)
+	booking, saga, err := h.service.GetView(r.Context(), id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpjson.WriteJSON(w, http.StatusOK, BookingView{Booking: booking, Saga: saga})
 }
 
 // create godoc
-// @Summary Create pending booking
+// @Summary Create pending booking (starts saga)
 // @Tags bookings
 // @Accept json
 // @Produce json
 // @Param booking body httptransport.CreateBookingRequest true "Booking input"
-// @Success 201 {object} app.Booking
+// @Success 202 {object} CreateBookingResponse
 // @Router /api/bookings [post]
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	var request CreateBookingRequest
@@ -85,12 +89,20 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created, err := h.service.Create(r.Context(), app.CreateBookingArgs{
-		GuestIDs:     request.GuestIDs,
-		RoomID:       request.RoomID,
-		CheckInDate:  request.CheckInDate,
-		CheckOutDate: request.CheckOutDate,
+		GuestIDs:                 request.GuestIDs,
+		RoomID:                   request.RoomID,
+		CheckInDate:              request.CheckInDate,
+		CheckOutDate:             request.CheckOutDate,
+		ForceConfirmationFailure: request.ForceConfirmationFailure,
 	})
-	writeCreated(w, r, created, err)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	correlationID := correlation.IDFromContext(r.Context())
+	w.Header().Set("Location", "/api/bookings/"+created.ID.String())
+	w.Header().Set("X-Correlation-Id", correlationID)
+	httpjson.WriteJSON(w, http.StatusAccepted, CreateBookingResponse{Booking: created, CorrelationID: correlationID})
 }
 
 // availability godoc
@@ -113,22 +125,6 @@ func (h *Handler) availability(w http.ResponseWriter, r *http.Request) {
 		CheckInDate:  r.URL.Query().Get("checkIn"),
 		CheckOutDate: r.URL.Query().Get("checkOut"),
 	})
-	writeResult(w, r, result, err)
-}
-
-// confirm godoc
-// @Summary Confirm booking
-// @Tags bookings
-// @Produce json
-// @Param id path string true "Booking ID"
-// @Success 200 {object} app.Booking
-// @Router /api/bookings/{id}/confirm [patch]
-func (h *Handler) confirm(w http.ResponseWriter, r *http.Request) {
-	id, ok := parseID(w, r)
-	if !ok {
-		return
-	}
-	result, err := h.service.Confirm(r.Context(), id)
 	writeResult(w, r, result, err)
 }
 
@@ -195,14 +191,6 @@ func writeResult(w http.ResponseWriter, r *http.Request, value any, err error) {
 	httpjson.WriteJSON(w, http.StatusOK, value)
 }
 
-func writeCreated(w http.ResponseWriter, r *http.Request, value any, err error) {
-	if err != nil {
-		writeErr(w, r, err)
-		return
-	}
-	httpjson.WriteJSON(w, http.StatusCreated, value)
-}
-
 func writeDelete(w http.ResponseWriter, r *http.Request, err error) {
 	if err != nil {
 		writeErr(w, r, err)
@@ -230,8 +218,6 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusConflict, "booking_conflict", "room is not available for the requested date range")
 	case errors.Is(err, app.ErrReferenced):
 		httpjson.WriteError(w, http.StatusConflict, "conflict", "cannot delete: booking is referenced by another resource")
-	case errors.Is(err, app.ErrExpiredPending):
-		httpjson.WriteError(w, http.StatusConflict, "conflict", "pending booking has expired")
 	case errors.Is(err, app.ErrInvalidTransition):
 		httpjson.WriteError(w, http.StatusConflict, "conflict", "invalid booking status transition")
 	default:

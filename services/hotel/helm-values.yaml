@@ -26,6 +26,16 @@ env:
     value: "hotel-service"
   - name: OTEL_RESOURCE_ATTRIBUTES
     value: "deployment.environment=production,service.version=v1"
+  - name: RABBITMQ_HOST
+    value: "rabbitmq.messaging.svc.cluster.local"
+  - name: RABBITMQ_PORT
+    value: "5672"
+  - name: RABBITMQ_USER
+    value: "admin"
+  - name: RABBITMQ_PASSWORD
+    value: "changeme"
+  - name: RABBITMQ_VHOST
+    value: "/"
 
 envFromSecrets:
   - name: DATABASE_URL

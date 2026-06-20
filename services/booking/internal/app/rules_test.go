@@ -1,8 +1,8 @@
 package app
 
 import (
+	"reflect"
 	"testing"
-	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
 )
@@ -34,17 +34,14 @@ func TestOverlapsUsesCheckoutExclusiveRanges(t *testing.T) {
 }
 
 func TestActiveStatusesBlockAvailability(t *testing.T) {
-	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
-
 	tests := []struct {
-		name      string
-		status    Status
-		expiresAt time.Time
-		want      bool
+		name   string
+		status Status
+		want   bool
 	}{
 		{name: "confirmed", status: StatusConfirmed, want: true},
-		{name: "pending before expiry", status: StatusPending, expiresAt: now.Add(time.Minute), want: true},
-		{name: "pending after expiry", status: StatusPending, expiresAt: now.Add(-time.Minute), want: false},
+		{name: "pending", status: StatusPending, want: true},
+		{name: "cancelling", status: StatusCancelling, want: true},
 		{name: "cancelled", status: StatusCancelled, want: false},
 		{name: "expired", status: StatusExpired, want: false},
 		{name: "completed", status: StatusCompleted, want: false},
@@ -52,23 +49,18 @@ func TestActiveStatusesBlockAvailability(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := BlocksAvailability(tt.status, tt.expiresAt, now); got != tt.want {
+			if got := BlocksAvailability(tt.status); got != tt.want {
 				t.Fatalf("BlocksAvailability() = %v, want %v", got, tt.want)
 			}
 		})
 	}
 }
 
-func TestConfirmRequiresNonExpiredPending(t *testing.T) {
-	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
-
-	if err := CanConfirm(StatusPending, now.Add(time.Minute), now); err != nil {
-		t.Fatalf("CanConfirm(non-expired pending) error = %v", err)
+func TestBookingModelHasNoLegacyExpiryField(t *testing.T) {
+	if _, found := reflect.TypeOf(Booking{}).FieldByName("ExpiresAt"); found {
+		t.Fatal("Booking still exposes legacy ExpiresAt field")
 	}
-	if err := CanConfirm(StatusPending, now.Add(-time.Minute), now); err == nil {
-		t.Fatal("CanConfirm(expired pending) succeeded")
-	}
-	if err := CanConfirm(StatusConfirmed, now, now); err == nil {
-		t.Fatal("CanConfirm(confirmed) succeeded")
+	if _, found := reflect.TypeOf(StoredBooking{}).FieldByName("ExpiresAt"); found {
+		t.Fatal("StoredBooking still contains legacy ExpiresAt field")
 	}
 }

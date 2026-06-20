@@ -18,7 +18,6 @@ func RegisterRoutes(r chi.Router, handler *Handler) {
 		r.Post("/api/bookings", handler.create)
 		r.Get("/api/bookings/availability", handler.availability)
 		r.Get("/api/bookings/{id}", handler.get)
-		r.Patch("/api/bookings/{id}/confirm", handler.confirm)
 		r.Patch("/api/bookings/{id}/cancel", handler.cancel)
 		r.Patch("/api/bookings/{id}/complete", handler.complete)
 		r.Delete("/api/bookings/{id}", handler.delete)

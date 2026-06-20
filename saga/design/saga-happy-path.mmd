@@ -1,0 +1,46 @@
+sequenceDiagram
+    autonumber
+    participant Client
+    participant Booking as booking-service<br/>(Orchestrator)
+    participant BOutbox as Booking Outbox
+    participant RMQ as RabbitMQ
+    participant Guest as guest-service
+    participant GOutbox as Guest Outbox
+    participant Hotel as hotel-service
+    participant HOutbox as Hotel Outbox
+    participant Notification as notification-service
+
+    Client->>Booking: POST /api/bookings
+    Booking->>Hotel: HTTP GET /rooms/{roomId}<br/>(sync: existence, capacity, price)
+    Hotel-->>Booking: 200 OK (roomId, pricePerNight)
+
+    Note over Booking: TX: create Booking(Pending) + totalPriceCents<br/>create booking_sagas(ValidatingGuests)<br/>write ValidateGuests → Outbox
+    Booking-->>Client: 202 Accepted<br/>(bookingId, correlationId, status=Pending)
+
+    BOutbox->>RMQ: ValidateGuests<br/>(bookingId, guestIds, correlationId)
+    RMQ->>Guest: ValidateGuests
+
+    Note over Guest: TX: query Guest DB locally<br/>claim message_id in processed_messages<br/>write GuestsValidated → Guest Outbox
+    GOutbox->>RMQ: GuestsValidated<br/>(bookingId, guestCount)
+    RMQ->>Booking: GuestsValidated
+
+    Note over Booking: TX: claim message_id<br/>advance saga → ReservingRoom<br/>write ReserveRoom → Outbox
+    BOutbox->>RMQ: ReserveRoom<br/>(bookingId, roomId, dates, guestCount, correlationId)
+    RMQ->>Hotel: ReserveRoom
+
+    Note over Hotel: TX: validate room + dates locally<br/>create reservation(Reserved)<br/>claim message_id in processed_messages<br/>write RoomReserved → Hotel Outbox
+    HOutbox->>RMQ: RoomReserved<br/>(bookingId, reservationId)
+    RMQ->>Booking: RoomReserved
+
+    Note over Booking: ★ PIVOT TX: record reservationId<br/>Booking(Pending → Confirmed)<br/>saga → SendingNotification<br/>write BookingConfirmed → Outbox
+    BOutbox->>RMQ: BookingConfirmed<br/>(bookingId, roomId, dates, guestIds, totalPrice)
+    RMQ->>Notification: BookingConfirmed
+
+    Note over Notification: Deliver notification (stateless)<br/>publish NotificationSent with publisher confirms<br/>ACK BookingConfirmed only after broker confirms
+    Notification->>RMQ: NotificationSent (publisher confirms)
+    RMQ->>Booking: NotificationSent
+
+    Note over Booking: TX: claim message_id<br/>saga → Completed
+
+    Client->>Booking: GET /api/bookings/{bookingId}
+    Booking-->>Client: 200 OK (status=Confirmed)

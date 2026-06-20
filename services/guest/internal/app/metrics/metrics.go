@@ -60,6 +60,40 @@ func (m *otelMetrics) IDCheckBatch(ctx context.Context, batchSize int) {
 	m.idCheckBatch.Record(ctx, int64(batchSize))
 }
 
+// RegisterOutboxGauges publishes point-in-time gauges for the outbox backlog:
+// outbox_pending_messages (drainable rows) and outbox_dead_messages (rows
+// parked after exhausting publish retries — non-zero means stranded messages).
+func RegisterOutboxGauges(meterName string, pending, dead func(context.Context) (int64, error)) error {
+	meter := otel.Meter(meterName)
+	if _, err := meter.Int64ObservableGauge("outbox_pending_messages",
+		metric.WithDescription("Current number of unpublished (drainable) outbox messages"),
+		metric.WithInt64Callback(observeOutbox(meterName, pending)),
+	); err != nil {
+		return fmt.Errorf("register outbox_pending_messages: %w", err)
+	}
+	if _, err := meter.Int64ObservableGauge("outbox_dead_messages",
+		metric.WithDescription("Current number of outbox messages parked as dead after exhausting publish retries"),
+		metric.WithInt64Callback(observeOutbox(meterName, dead)),
+	); err != nil {
+		return fmt.Errorf("register outbox_dead_messages: %w", err)
+	}
+	return nil
+}
+
+func observeOutbox(service string, count func(context.Context) (int64, error)) metric.Int64Callback {
+	return func(ctx context.Context, observer metric.Int64Observer) error {
+		n, err := count(ctx)
+		if err != nil {
+			return err
+		}
+		observer.Observe(n, metric.WithAttributes(
+			attribute.String("team", "team-04"),
+			attribute.String("service", service),
+		))
+		return nil
+	}
+}
+
 type NoOp struct{}
 
 func (NoOp) GuestRegistered(context.Context, string) {}

@@ -23,7 +23,7 @@ func TestProcessDeliveryAcksAfterSuccessfulProcessing(t *testing.T) {
 	acks := &recordingAcknowledger{}
 	metrics := &recordingMetrics{}
 	var handled int
-	consumer := NewConsumer(nil, HandlerFunc(func(ctx context.Context, event contract.BookingCreated) error {
+	consumer := NewConsumer(nil, HandlerFunc(func(ctx context.Context, event contract.BookingConfirmed) error {
 		handled++
 		if event.BookingID != "booking-1" {
 			t.Errorf("BookingID = %q, want booking-1", event.BookingID)
@@ -38,7 +38,7 @@ func TestProcessDeliveryAcksAfterSuccessfulProcessing(t *testing.T) {
 		Acknowledger: acks,
 		DeliveryTag:  42,
 		Headers: amqp.Table{
-			contract.HeaderEventType:     contract.EventType,
+			contract.HeaderEventType:     contract.EventBookingConfirmed,
 			contract.HeaderCorrelationID: "corr-123",
 		},
 		Body: []byte(`{
@@ -47,9 +47,7 @@ func TestProcessDeliveryAcksAfterSuccessfulProcessing(t *testing.T) {
 			"guestIds":["guest-1"],
 			"checkInDate":"2065-01-01",
 			"checkOutDate":"2065-01-02",
-			"status":"Pending",
-			"totalPriceCents":10000,
-			"createdAt":"2026-06-04T12:32:32Z"
+			"totalPriceCents":10000
 		}`),
 	})
 	if err != nil {
@@ -82,7 +80,7 @@ func TestProcessDeliveryRetriesThenNacksWithoutRequeue(t *testing.T) {
 	acks := &recordingAcknowledger{}
 	metrics := &recordingMetrics{}
 	var handled int
-	consumer := NewConsumer(nil, HandlerFunc(func(context.Context, contract.BookingCreated) error {
+	consumer := NewConsumer(nil, HandlerFunc(func(context.Context, contract.BookingConfirmed) error {
 		handled++
 		return errors.New("temporary notification failure")
 	}), 3, slog.New(slog.NewTextHandler(io.Discard, nil)), metrics)
@@ -91,13 +89,12 @@ func TestProcessDeliveryRetriesThenNacksWithoutRequeue(t *testing.T) {
 		Acknowledger: acks,
 		DeliveryTag:  77,
 		Headers: amqp.Table{
-			contract.HeaderEventType: contract.EventType,
+			contract.HeaderEventType: contract.EventBookingConfirmed,
 		},
 		Body: []byte(`{
 			"bookingId":"booking-1",
 			"roomId":"room-1",
-			"status":"Pending",
-			"createdAt":"2026-06-04T12:32:32Z"
+			"totalPriceCents":10000
 		}`),
 	})
 	if err != nil {
@@ -129,7 +126,7 @@ func TestProcessDeliveryRetriesThenNacksWithoutRequeue(t *testing.T) {
 
 func TestProcessDeliveryNacksMalformedMessageWithoutCallingHandler(t *testing.T) {
 	acks := &recordingAcknowledger{}
-	consumer := NewConsumer(nil, HandlerFunc(func(context.Context, contract.BookingCreated) error {
+	consumer := NewConsumer(nil, HandlerFunc(func(context.Context, contract.BookingConfirmed) error {
 		t.Fatal("handler should not be called for malformed JSON")
 		return nil
 	}), 2, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -138,7 +135,7 @@ func TestProcessDeliveryNacksMalformedMessageWithoutCallingHandler(t *testing.T)
 		Acknowledger: acks,
 		DeliveryTag:  99,
 		Headers: amqp.Table{
-			contract.HeaderEventType: contract.EventType,
+			contract.HeaderEventType: contract.EventBookingConfirmed,
 		},
 		Body: []byte(`{`),
 	})
@@ -210,7 +207,7 @@ func TestProcessDeliveryContinuesTraceFromHeaders(t *testing.T) {
 	t.Cleanup(func() { otel.SetTracerProvider(noop.NewTracerProvider()) })
 
 	const traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
-	consumer := NewConsumer(nil, HandlerFunc(func(context.Context, contract.BookingCreated) error {
+	consumer := NewConsumer(nil, HandlerFunc(func(context.Context, contract.BookingConfirmed) error {
 		return nil
 	}), 3, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
@@ -219,10 +216,10 @@ func TestProcessDeliveryContinuesTraceFromHeaders(t *testing.T) {
 		DeliveryTag:  7,
 		MessageId:    "msg-1",
 		Headers: amqp.Table{
-			contract.HeaderEventType:   contract.EventType,
+			contract.HeaderEventType:   contract.EventBookingConfirmed,
 			contract.HeaderTraceparent: traceparent,
 		},
-		Body: []byte(`{"bookingId":"b","roomId":"r","status":"Pending","createdAt":"2026-06-04T12:32:32Z"}`),
+		Body: []byte(`{"bookingId":"b","roomId":"r","totalPriceCents":10000}`),
 	})
 	if err != nil {
 		t.Fatalf("processDelivery: %v", err)

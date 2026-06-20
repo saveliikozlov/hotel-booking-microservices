@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/clock"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/daterange"
@@ -26,9 +27,9 @@ var (
 type Store interface {
 	List(ctx context.Context, page pagination.Page) ([]Booking, error)
 	Get(ctx context.Context, id uuid.UUID) (Booking, error)
-	HasActiveOverlap(ctx context.Context, roomID uuid.UUID, checkIn, checkOut, now time.Time) (bool, error)
-	CreatePending(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, now time.Time) (Booking, error)
-	Confirm(ctx context.Context, id uuid.UUID, now time.Time) (Booking, error)
+	GetWithSaga(ctx context.Context, id uuid.UUID) (Booking, *SagaView, error)
+	HasActiveOverlap(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time) (bool, error)
+	CreatePendingSaga(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, forceConfirmationFailure bool, now time.Time) (Booking, error)
 	Cancel(ctx context.Context, id uuid.UUID, now time.Time) (Booking, error)
 	Complete(ctx context.Context, id uuid.UUID) (Booking, error)
 	Delete(ctx context.Context, id uuid.UUID) error
@@ -38,23 +39,19 @@ type HotelClient interface {
 	GetRoom(ctx context.Context, id uuid.UUID) (RoomDetails, error)
 }
 
-type GuestClient interface {
-	MissingGuests(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error)
-}
-
 type Service struct {
 	repo        Store
+	sagas       SagaRepository
 	hotelClient HotelClient
-	guestClient GuestClient
 	clock       clock.Clock
 	metrics     Metrics
 }
 
-func NewService(repo Store, hotelClient HotelClient, guestClient GuestClient, clk clock.Clock, m Metrics) *Service {
+func NewService(repo Store, sagas SagaRepository, hotelClient HotelClient, clk clock.Clock, m Metrics) *Service {
 	if clk == nil {
 		clk = clock.System()
 	}
-	return &Service{repo: repo, hotelClient: hotelClient, guestClient: guestClient, clock: clk, metrics: m}
+	return &Service{repo: repo, sagas: sagas, hotelClient: hotelClient, clock: clk, metrics: m}
 }
 
 func (s *Service) List(ctx context.Context, page pagination.Page) ([]Booking, error) {
@@ -65,13 +62,16 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Booking, error) {
 	return s.repo.Get(ctx, id)
 }
 
+func (s *Service) GetView(ctx context.Context, id uuid.UUID) (Booking, *SagaView, error) {
+	return s.repo.GetWithSaga(ctx, id)
+}
+
 func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, error) {
 	now := s.clock()
 	checkIn, checkOut, msg := ValidateCreateInput(args, now)
 	if msg != "" {
 		return Booking{}, ValidationError{Message: msg}
 	}
-	// Bound downstream calls so retries can't outlive the server write timeout.
 	downstreamCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	room, err := s.hotelClient.GetRoom(downstreamCtx, args.RoomID)
@@ -86,23 +86,16 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 		correlation.Logger(ctx).WarnContext(ctx, "guest capacity exceeded", "room_id", args.RoomID.String(), "guest_count", len(args.GuestIDs), "max_guests", room.MaxGuests)
 		return Booking{}, ErrGuestCapacityExceeded
 	}
-	missing, err := s.guestClient.MissingGuests(downstreamCtx, args.GuestIDs)
-	if err != nil {
-		correlation.Logger(ctx).ErrorContext(ctx, "guest service unavailable", "error", err)
-		return Booking{}, ErrGuestService
-	}
-	if len(missing) > 0 {
-		return Booking{}, ErrGuestMissing
-	}
 	total := TotalPriceCents(room.PricePerNightCents, daterange.Nights(checkIn, checkOut))
-	booking, err := s.repo.CreatePending(ctx, args.RoomID, checkIn, checkOut, total, args.GuestIDs, now)
+	booking, err := s.repo.CreatePendingSaga(ctx, args.RoomID, checkIn, checkOut, total, args.GuestIDs, args.ForceConfirmationFailure, now)
 	if err != nil {
 		correlation.Logger(ctx).ErrorContext(ctx, "create booking failed", "room_id", args.RoomID.String(), "error", err)
 		return Booking{}, err
 	}
-	correlation.Logger(ctx).InfoContext(ctx, "booking created", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
+	correlation.Logger(ctx).InfoContext(ctx, "booking saga started", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
 	s.metrics.BookingsCreated.Add(ctx, 1)
 	s.metrics.BookingPriceCents.Record(ctx, int64(booking.TotalPriceCents))
+	s.metrics.AddSagaStarted(ctx)
 	return booking, nil
 }
 
@@ -125,7 +118,7 @@ func (s *Service) Availability(ctx context.Context, args CheckAvailabilityArgs) 
 	} else if err != nil {
 		return Availability{}, ErrHotelService
 	}
-	overlap, err := s.repo.HasActiveOverlap(ctx, args.RoomID, checkIn, checkOut, now)
+	overlap, err := s.repo.HasActiveOverlap(ctx, args.RoomID, checkIn, checkOut)
 	if err != nil {
 		return Availability{}, err
 	}
@@ -135,16 +128,6 @@ func (s *Service) Availability(ctx context.Context, args CheckAvailabilityArgs) 
 		CheckOutDate: args.CheckOutDate,
 		Available:    !overlap,
 	}, nil
-}
-
-func (s *Service) Confirm(ctx context.Context, id uuid.UUID) (Booking, error) {
-	booking, err := s.repo.Confirm(ctx, id, s.clock())
-	if err != nil {
-		return Booking{}, err
-	}
-	correlation.Logger(ctx).InfoContext(ctx, "booking confirmed", "booking_id", booking.ID.String(), "room_id", booking.RoomID.String())
-	s.metrics.BookingsConfirmed.Add(ctx, 1)
-	return booking, nil
 }
 
 func (s *Service) Cancel(ctx context.Context, id uuid.UUID) (Booking, error) {
@@ -167,6 +150,102 @@ func (s *Service) Complete(ctx context.Context, id uuid.UUID) (Booking, error) {
 
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 	return s.repo.Delete(ctx, id)
+}
+
+func (s *Service) OnGuestsValidated(ctx context.Context, messageID uuid.UUID, ev contract.GuestsValidated) error {
+	return s.advance(ctx, messageID, contract.EventGuestsValidated, ev.BookingID, "guests validated", func(sg Saga, b Booking) (SagaStep, bool, error) {
+		return decideGuestsValidated(sg, b, ev)
+	})
+}
+
+func (s *Service) OnGuestValidationFailed(ctx context.Context, messageID uuid.UUID, ev contract.GuestValidationFailed) error {
+	return s.advance(ctx, messageID, contract.EventGuestValidationFailed, ev.BookingID, "guest validation failed", func(sg Saga, b Booking) (SagaStep, bool, error) {
+		return decideGuestValidationFailed(sg, b, ev)
+	})
+}
+
+func (s *Service) OnRoomReserved(ctx context.Context, messageID uuid.UUID, ev contract.RoomReserved) error {
+	return s.advance(ctx, messageID, contract.EventRoomReserved, ev.BookingID, "room reserved", func(sg Saga, b Booking) (SagaStep, bool, error) {
+		return decideRoomReserved(sg, b, ev)
+	})
+}
+
+func (s *Service) OnRoomReservationFailed(ctx context.Context, messageID uuid.UUID, ev contract.RoomReservationFailed) error {
+	return s.advance(ctx, messageID, contract.EventRoomReservationFailed, ev.BookingID, "room reservation failed", func(sg Saga, b Booking) (SagaStep, bool, error) {
+		return decideRoomReservationFailed(sg, b, ev)
+	})
+}
+
+func (s *Service) OnRoomReleased(ctx context.Context, messageID uuid.UUID, ev contract.RoomReleased) error {
+	return s.advance(ctx, messageID, contract.EventRoomReleased, ev.BookingID, "room released", func(sg Saga, b Booking) (SagaStep, bool, error) {
+		return decideRoomReleased(sg, b, ev)
+	})
+}
+
+func (s *Service) OnNotificationSent(ctx context.Context, messageID uuid.UUID, ev contract.NotificationSent) error {
+	return s.advance(ctx, messageID, contract.EventNotificationSent, ev.BookingID, "notification sent", func(sg Saga, b Booking) (SagaStep, bool, error) {
+		return decideNotificationSent(sg, b, ev)
+	})
+}
+
+func (s *Service) advance(ctx context.Context, messageID uuid.UUID, messageType, bookingIDText, what string, decide func(Saga, Booking) (SagaStep, bool, error)) error {
+	bookingID, err := uuid.Parse(bookingIDText)
+	if err != nil {
+		return err
+	}
+	result, err := s.sagas.Advance(ctx, messageID, messageType, bookingID, decide)
+	if err != nil {
+		correlation.Logger(ctx).ErrorContext(ctx, "saga advance failed", "step", what, "booking_id", bookingIDText, "error", err)
+		return err
+	}
+	s.recordSagaAdvance(ctx, result)
+	correlation.Logger(ctx).InfoContext(ctx, "saga advanced", "step", what, "booking_id", bookingIDText)
+	return nil
+}
+
+func (s *Service) recordSagaAdvance(ctx context.Context, result SagaAdvanceResult) {
+	if !result.Advanced {
+		return
+	}
+	if step := sagaStepLabel(result.PreviousState, result.NextState); step != "" {
+		s.metrics.RecordSagaStep(ctx, step, result.AdvancedAt.Sub(result.StepStartedAt))
+	}
+	for _, cmd := range result.Step.Outbox {
+		if cmd.EventType == contract.EventReleaseRoom {
+			s.metrics.AddSagaCompensation(ctx, "release_room")
+		}
+	}
+	if outcome := sagaOutcome(result.NextState); outcome != "" {
+		s.metrics.AddSagaCompleted(ctx, outcome, result.AdvancedAt.Sub(result.StartedAt))
+	}
+}
+
+func sagaStepLabel(from, to SagaState) string {
+	switch {
+	case from == SagaValidatingGuests:
+		return "validate_guests"
+	case from == SagaReservingRoom:
+		return "reserve_room"
+	case from == SagaCompensating && to == SagaCancelled:
+		return "release_room"
+	case from == SagaSendingNotification:
+		return "notification"
+	default:
+		return ""
+	}
+}
+
+func sagaOutcome(state SagaState) string {
+	switch state {
+	case SagaCompleted:
+		return "completed"
+	case SagaCancelled:
+		return "compensated"
+	case SagaCompletedWithNotificationFailure:
+		return "failed"
+	default:
+		return ""
+	}
 }
 
 type ValidationError struct {

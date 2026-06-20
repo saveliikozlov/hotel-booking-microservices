@@ -86,7 +86,6 @@ func main() {
 		}()
 		otel.SetTracerProvider(tp)
 	}
-
 	rabbitURI, err := amqpURIFromConfig(cfg)
 	if err != nil {
 		logger.Error("rabbitmq config error", "error", err)
@@ -105,9 +104,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	handler := app.NewHandler(logger)
+	publisher := notificationrabbit.NewPublisher(rabbitConn)
+	handler := app.NewHandler(publisher, logger)
 	consumer := notificationrabbit.NewConsumer(rabbitConn, handler, cfg.NotificationMaxRetries, logger, metrics)
+	consumerDone := make(chan struct{})
 	go func() {
+		defer close(consumerDone)
 		if err := consumer.Start(ctx); err != nil {
 			logger.Error("notification consumer error", "error", err)
 			os.Exit(1)
@@ -138,6 +140,7 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("shutdown error", "error", err)
 	}
+	<-consumerDone
 }
 
 func newRouter() http.Handler {

@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
@@ -52,6 +53,87 @@ func TestMessagePublishMetricsUseRequiredLabels(t *testing.T) {
 		"status":  "failure",
 	})
 	assertMetricAbsent(t, rm, "messages_publish_failures_total")
+}
+
+func TestSagaMetricsUseRequiredNamesAndLabels(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	otel.SetMeterProvider(mp)
+	t.Cleanup(func() { otel.SetMeterProvider(noop.NewMeterProvider()) })
+
+	metrics, err := app.NewMetrics()
+	if err != nil {
+		t.Fatalf("NewMetrics: %v", err)
+	}
+
+	ctx := context.Background()
+	metrics.AddSagaStarted(ctx)
+	metrics.RecordSagaStep(ctx, "reserve_room", 1500*time.Millisecond)
+	metrics.AddSagaCompensation(ctx, "release_room")
+	metrics.AddSagaCompleted(ctx, "compensated", 3*time.Second)
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(ctx, &rm); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+
+	started := findMetric(t, rm, "saga_started_total").(metricdata.Sum[int64])
+	assertDataPoint(t, started.DataPoints, 1, map[string]string{
+		"team":      "team-04",
+		"saga_type": "booking",
+	})
+	completed := findMetric(t, rm, "saga_completed_total").(metricdata.Sum[int64])
+	assertDataPoint(t, completed.DataPoints, 1, map[string]string{
+		"team":      "team-04",
+		"saga_type": "booking",
+		"outcome":   "compensated",
+	})
+	compensations := findMetric(t, rm, "saga_compensations_total").(metricdata.Sum[int64])
+	assertDataPoint(t, compensations.DataPoints, 1, map[string]string{
+		"team":      "team-04",
+		"saga_type": "booking",
+		"step":      "release_room",
+	})
+	assertHistogramAttrs(t, findMetric(t, rm, "saga_step_duration_seconds"), map[string]string{
+		"team":      "team-04",
+		"saga_type": "booking",
+		"step":      "reserve_room",
+	})
+	assertHistogramAttrs(t, findMetric(t, rm, "saga_duration_seconds"), map[string]string{
+		"team":      "team-04",
+		"saga_type": "booking",
+		"outcome":   "compensated",
+	})
+}
+
+func TestRegisterSagaActiveGaugeObservesCount(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	meter := mp.Meter("test")
+
+	if err := app.RegisterSagaActiveGauge(meter, func(context.Context) (int64, error) {
+		return 3, nil
+	}); err != nil {
+		t.Fatalf("RegisterSagaActiveGauge: %v", err)
+	}
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+
+	active := findMetric(t, rm, "saga_active")
+	gauge, ok := active.(metricdata.Gauge[int64])
+	if !ok || len(gauge.DataPoints) == 0 {
+		t.Fatalf("saga_active is %T, want int64 gauge", active)
+	}
+	if gauge.DataPoints[0].Value != 3 {
+		t.Fatalf("saga_active = %d, want 3", gauge.DataPoints[0].Value)
+	}
+	assertAttributes(t, gauge.DataPoints[0].Attributes, map[string]string{
+		"team":      "team-04",
+		"saga_type": "booking",
+	})
 }
 
 func TestRegisterOutboxPendingGaugeObservesCount(t *testing.T) {
@@ -129,6 +211,20 @@ func assertDataPoint(t *testing.T, points []metricdata.DataPoint[int64], value i
 		}
 	}
 	t.Fatalf("datapoint value=%d attrs=%v not found", value, attrs)
+}
+
+func assertHistogramAttrs(t *testing.T, data metricdata.Aggregation, attrs map[string]string) {
+	t.Helper()
+	hist, ok := data.(metricdata.Histogram[float64])
+	if !ok || len(hist.DataPoints) == 0 {
+		t.Fatalf("metric is %T, want float64 histogram", data)
+	}
+	for _, point := range hist.DataPoints {
+		if attributesMatch(point.Attributes, attrs) {
+			return
+		}
+	}
+	t.Fatalf("histogram attrs %v not found", attrs)
 }
 
 func assertAttributes(t *testing.T, attrs attribute.Set, want map[string]string) {

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -9,9 +10,16 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel/propagation"
 )
+
+// outboxMaxRetries is the number of publish attempts after which a row is
+// parked as 'dead' rather than retried indefinitely. A dead row leaves the
+// pending set so the backlog gauge can reach zero, and is surfaced separately
+// via CountDead so stuck messages are visible and alertable instead of silent.
+const outboxMaxRetries = 10
 
 func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher, batchSize int) (published, failed int, err error) {
 	tx, err := r.db.Begin(ctx)
@@ -25,10 +33,9 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 	}()
 
 	rows, err := tx.Query(ctx, `
-		select id, event_type, payload, traceparent, correlation_id
+		select id, event_type, exchange, routing_key, payload, traceparent, correlation_id
 		from outbox
-		where published_at is null
-		  and retry_count < 10
+		where status = 'pending'
 		order by created_at, id
 		limit $1
 		for update skip locked`, batchSize)
@@ -39,7 +46,7 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 	var batch []app.OutboxMessage
 	for rows.Next() {
 		var m app.OutboxMessage
-		if scanErr := rows.Scan(&m.ID, &m.EventType, &m.Payload, &m.Traceparent, &m.CorrelationID); scanErr != nil {
+		if scanErr := rows.Scan(&m.ID, &m.EventType, &m.Exchange, &m.RoutingKey, &m.Payload, &m.Traceparent, &m.CorrelationID); scanErr != nil {
 			rows.Close()
 			return 0, 0, scanErr
 		}
@@ -59,13 +66,26 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 				"event_type", m.EventType,
 				"error", publishErr,
 			)
-			if _, execErr := tx.Exec(ctx, `update outbox set retry_count = retry_count + 1 where id = $1`, m.ID); execErr != nil {
+			var newStatus string
+			if execErr := tx.QueryRow(ctx, `
+				update outbox
+				set retry_count = retry_count + 1,
+				    status = case when retry_count + 1 >= $2 then 'dead' else status end
+				where id = $1
+				returning status`, m.ID, outboxMaxRetries).Scan(&newStatus); execErr != nil {
 				return published, failed, execErr
+			}
+			if newStatus == "dead" {
+				correlation.Logger(publishCtx).ErrorContext(publishCtx, "outbox message dead-lettered after exhausting retries",
+					"outbox_id", m.ID,
+					"event_type", m.EventType,
+					"max_retries", outboxMaxRetries,
+				)
 			}
 			failed++
 			continue
 		}
-		if _, execErr := tx.Exec(ctx, `update outbox set published_at = $2 where id = $1`, m.ID, now); execErr != nil {
+		if _, execErr := tx.Exec(ctx, `update outbox set status = 'published', published_at = $2 where id = $1`, m.ID, now); execErr != nil {
 			return published, failed, execErr
 		}
 		correlation.Logger(publishCtx).InfoContext(publishCtx, "outbox message published",
@@ -81,9 +101,23 @@ func (r *Repository) PublishPending(ctx context.Context, pub app.OutboxPublisher
 	return published, failed, nil
 }
 
+// CountPending counts only drainable rows (status 'pending'), matching the
+// PublishPending work query, so the backlog gauge falls to zero once the
+// publisher catches up. Rows parked as 'dead' are reported by CountDead.
 func (r *Repository) CountPending(ctx context.Context) (int64, error) {
 	var n int64
-	if err := r.db.QueryRow(ctx, `select count(*) from outbox where published_at is null`).Scan(&n); err != nil {
+	if err := r.db.QueryRow(ctx, `select count(*) from outbox where status = 'pending'`).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// CountDead counts rows parked after exhausting publish retries. A non-zero
+// value means messages were stranded and need operator attention (requeue or
+// discard); it should drive a Grafana alert.
+func (r *Repository) CountDead(ctx context.Context) (int64, error) {
+	var n int64
+	if err := r.db.QueryRow(ctx, `select count(*) from outbox where status = 'dead'`).Scan(&n); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -99,4 +133,23 @@ func publishingContext(ctx context.Context, msg app.OutboxMessage) context.Conte
 	return propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{
 		contract.HeaderTraceparent: *msg.Traceparent,
 	})
+}
+
+const (
+	sagaExchange                = contract.SagaExchange
+	contractEventValidateGuests = contract.EventValidateGuests
+)
+
+func insertOutboxTx(ctx context.Context, tx pgx.Tx, cmd app.OutboxCommand, now time.Time) error {
+	_, err := tx.Exec(ctx, `
+		insert into outbox (id, event_type, exchange, routing_key, payload, created_at, traceparent, correlation_id)
+		values ($1,$2,$3,$4,$5::jsonb,$6,$7,$8)`,
+		uuid.New(), cmd.EventType, cmd.Exchange, cmd.RoutingKey, cmd.Payload, now,
+		traceparentFromContext(ctx), nullableString(correlation.IDFromContext(ctx)))
+	return err
+}
+
+func mustValidateGuestsPayload(bookingID uuid.UUID, guestIDs []string) []byte {
+	payload, _ := json.Marshal(contract.ValidateGuests{BookingID: bookingID.String(), GuestIDs: guestIDs})
+	return payload
 }

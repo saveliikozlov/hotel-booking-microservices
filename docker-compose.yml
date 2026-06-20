@@ -124,6 +124,8 @@ services:
     depends_on:
       hotel-migrate:
         condition: service_completed_successfully
+      topology-migrator:
+        condition: service_completed_successfully
       otel-collector:
         condition: service_started
     environment:
@@ -134,6 +136,11 @@ services:
       OTEL_EXPORTER_OTLP_PROTOCOL: grpc
       OTEL_SERVICE_NAME: hotel-service
       OTEL_RESOURCE_ATTRIBUTES: deployment.environment=local,service.version=dev
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: guest
+      RABBITMQ_PASSWORD: guest
+      RABBITMQ_VHOST: "/"
     ports:
       - "5001:5001"
     healthcheck:
@@ -149,6 +156,8 @@ services:
     depends_on:
       guest-migrate:
         condition: service_completed_successfully
+      topology-migrator:
+        condition: service_completed_successfully
       otel-collector:
         condition: service_started
     environment:
@@ -159,6 +168,11 @@ services:
       OTEL_EXPORTER_OTLP_PROTOCOL: grpc
       OTEL_SERVICE_NAME: guest-service
       OTEL_RESOURCE_ATTRIBUTES: deployment.environment=local,service.version=dev
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: guest
+      RABBITMQ_PASSWORD: guest
+      RABBITMQ_VHOST: "/"
     ports:
       - "5003:5003"
     healthcheck:

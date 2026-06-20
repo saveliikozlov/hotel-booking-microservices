@@ -21,6 +21,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/migrate"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/outbox"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/transport/http"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/clock"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/config"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/db"
@@ -141,8 +142,14 @@ func main() {
 		slog.Error("register outbox pending gauge", "error", err)
 		os.Exit(1)
 	}
-
-	cleanupDone := postgres.StartPendingCleanup(ctx, repo, time.Minute)
+	if err := app.RegisterOutboxDeadGauge(otel.Meter(app.MeterName), repo.CountDead); err != nil {
+		slog.Error("register outbox dead gauge", "error", err)
+		os.Exit(1)
+	}
+	if err := app.RegisterSagaActiveGauge(otel.Meter(app.MeterName), repo.CountActiveSagas); err != nil {
+		slog.Error("register saga active gauge", "error", err)
+		os.Exit(1)
+	}
 
 	rabbitPort, err := strconv.Atoi(cfg.RabbitMQPort)
 	if err != nil {
@@ -157,7 +164,7 @@ func main() {
 		Password: cfg.RabbitMQPassword,
 		Vhost:    cfg.RabbitMQVhost,
 	}
-	rabbitConn, err := amqp.Dial(rabbitURI.String())
+	rabbitConn, err := rabbitmq.Dial(rabbitURI.String(), slog.Default())
 	if err != nil {
 		slog.Error("rabbitmq connect", "error", err)
 		os.Exit(1)
@@ -167,7 +174,33 @@ func main() {
 	outboxPublisher := rabbitmq.NewPublisher(rabbitConn)
 	outboxDone := outbox.StartPublisher(ctx, repo, outboxPublisher, metrics, 5*time.Second, 10)
 
-	service := app.NewService(repo, httpclient.NewHTTPHotelClient(cfg.HotelServiceURL), httpclient.NewHTTPGuestClient(cfg.GuestServiceURL), clock.System(), metrics)
+	service := app.NewService(repo, repo, httpclient.NewHTTPHotelClient(cfg.HotelServiceURL), clock.System(), metrics)
+
+	replyConsumer := rabbitmq.NewConsumer(rabbitConn, service, contract.MaxRetries, slog.Default())
+	consumerDone := make(chan struct{})
+	go func() {
+		defer close(consumerDone)
+		// Restart the consumer if its channel drops (e.g. broker reconnect): the
+		// reconnecting Connection re-dials on the next Channel() call.
+		const maxBackoff = 30 * time.Second
+		backoff := time.Second
+		for {
+			err := replyConsumer.Start(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Error("booking reply consumer stopped; restarting", "error", err, "backoff", backoff)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			if backoff *= 2; backoff > maxBackoff {
+				backoff = maxBackoff
+			}
+		}
+	}()
+
 	transport.RegisterRoutes(router, transport.NewHandler(service))
 
 	srv := &http.Server{
@@ -194,8 +227,8 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("shutdown error", "error", err)
 	}
-	<-cleanupDone
 	<-outboxDone
+	<-consumerDone
 }
 
 func isTraceable(r *http.Request) bool {

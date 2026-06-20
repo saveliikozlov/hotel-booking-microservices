@@ -65,6 +65,8 @@ func TestPublisherDeliversConfirmedMessage(t *testing.T) {
 	if err := publisher.Publish(ctx, app.OutboxMessage{
 		ID:            uuid.New(),
 		EventType:     contract.EventType,
+		Exchange:      contract.Exchange,
+		RoutingKey:    contract.RoutingKey,
 		Payload:       body,
 		CorrelationID: &cid,
 	}); err != nil {

@@ -9,22 +9,27 @@ import (
 )
 
 type Handler struct {
-	logger *slog.Logger
+	publisher ReplyPublisher
+	logger    *slog.Logger
 }
 
-func NewHandler(logger *slog.Logger) *Handler {
+type ReplyPublisher interface {
+	PublishNotificationSent(context.Context, string) error
+}
+
+func NewHandler(publisher ReplyPublisher, logger *slog.Logger) *Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handler{logger: logger}
+	return &Handler{publisher: publisher, logger: logger}
 }
 
-func (h *Handler) Handle(ctx context.Context, event contract.BookingCreated) error {
-	h.logger.InfoContext(ctx, "notification: booking created",
+func (h *Handler) Handle(ctx context.Context, event contract.BookingConfirmed) error {
+	h.logger.InfoContext(ctx, "notification: booking confirmed",
 		"bookingId", event.BookingID,
 		"roomId", event.RoomID,
-		"status", event.Status,
+		"totalPriceCents", event.TotalPriceCents,
 		"correlation_id", correlation.IDFromContext(ctx),
 	)
-	return nil
+	return h.publisher.PublishNotificationSent(ctx, event.BookingID)
 }

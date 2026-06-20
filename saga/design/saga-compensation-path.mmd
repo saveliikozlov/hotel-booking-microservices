@@ -1,0 +1,47 @@
+sequenceDiagram
+    autonumber
+    participant Client
+    participant Booking as booking-service<br/>(Orchestrator)
+    participant BOutbox as Booking Outbox
+    participant RMQ as RabbitMQ
+    participant Guest as guest-service
+    participant GOutbox as Guest Outbox
+    participant Hotel as hotel-service
+    participant HOutbox as Hotel Outbox
+
+    Client->>Booking: POST /api/bookings<br/>(forceConfirmationFailure: true)
+    Booking->>Hotel: HTTP GET /rooms/{roomId}<br/>(sync: existence, capacity, price)
+    Hotel-->>Booking: 200 OK
+
+    Note over Booking: TX: create Booking(Pending)<br/>create booking_sagas(ValidatingGuests, forceConfirmationFailure=true)<br/>write ValidateGuests → Outbox
+    Booking-->>Client: 202 Accepted (status=Pending)
+
+    BOutbox->>RMQ: ValidateGuests<br/>(bookingId, guestIds, correlationId)
+    RMQ->>Guest: ValidateGuests
+
+    Note over Guest: TX: validate guests locally<br/>claim message_id in processed_messages<br/>write GuestsValidated → Guest Outbox
+    GOutbox->>RMQ: GuestsValidated<br/>(bookingId, guestCount)
+    RMQ->>Booking: GuestsValidated
+
+    Note over Booking: TX: claim message_id<br/>advance saga → ReservingRoom<br/>write ReserveRoom → Outbox
+    BOutbox->>RMQ: ReserveRoom<br/>(bookingId, roomId, dates, guestCount, correlationId)
+    RMQ->>Hotel: ReserveRoom
+
+    Note over Hotel: TX: validate + create reservation(Reserved)<br/>claim message_id in processed_messages<br/>write RoomReserved → Hotel Outbox
+    HOutbox->>RMQ: RoomReserved<br/>(bookingId, reservationId)
+    RMQ->>Booking: RoomReserved
+
+    rect rgb(255, 230, 230)
+        Note over Booking: ★ PIVOT FORCED TO FAIL (forceConfirmationFailure=true)<br/>TX: Booking(Pending → Cancelling)<br/>saga → Compensating<br/>write ReleaseRoom → Outbox
+        BOutbox->>RMQ: ReleaseRoom<br/>(bookingId, reservationId, reason=forced_failure)
+        RMQ->>Hotel: ReleaseRoom
+    end
+
+    Note over Hotel: COMPENSATION TX:<br/>reservation(Reserved → Released)<br/>claim message_id in processed_messages<br/>write RoomReleased → Hotel Outbox
+    HOutbox->>RMQ: RoomReleased<br/>(bookingId, reservationId)
+    RMQ->>Booking: RoomReleased
+
+    Note over Booking: TX: claim message_id<br/>Booking(Cancelling → Cancelled)<br/>saga → Cancelled (outcome=compensated)
+
+    Client->>Booking: GET /api/bookings/{bookingId}
+    Booking-->>Client: 200 OK (status=Cancelled, cancellationReason=...)
