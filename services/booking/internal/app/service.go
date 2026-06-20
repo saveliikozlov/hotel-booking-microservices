@@ -35,23 +35,23 @@ type Store interface {
 	Delete(ctx context.Context, id uuid.UUID) error
 }
 
-type HotelClient interface {
+type RoomReader interface {
 	GetRoom(ctx context.Context, id uuid.UUID) (RoomDetails, error)
 }
 
 type Service struct {
-	repo        Store
-	sagas       SagaRepository
-	hotelClient HotelClient
-	clock       clock.Clock
-	metrics     Metrics
+	repo       Store
+	sagas      SagaRepository
+	roomReader RoomReader
+	clock      clock.Clock
+	metrics    Metrics
 }
 
-func NewService(repo Store, sagas SagaRepository, hotelClient HotelClient, clk clock.Clock, m Metrics) *Service {
+func NewService(repo Store, sagas SagaRepository, roomReader RoomReader, clk clock.Clock, m Metrics) *Service {
 	if clk == nil {
 		clk = clock.System()
 	}
-	return &Service{repo: repo, sagas: sagas, hotelClient: hotelClient, clock: clk, metrics: m}
+	return &Service{repo: repo, sagas: sagas, roomReader: roomReader, clock: clk, metrics: m}
 }
 
 func (s *Service) List(ctx context.Context, page pagination.Page) ([]Booking, error) {
@@ -74,7 +74,7 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 	}
 	downstreamCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	room, err := s.hotelClient.GetRoom(downstreamCtx, args.RoomID)
+	room, err := s.roomReader.GetRoom(downstreamCtx, args.RoomID)
 	if errors.Is(err, ErrNotFound) {
 		return Booking{}, ErrNotFound
 	}
@@ -113,7 +113,7 @@ func (s *Service) Availability(ctx context.Context, args CheckAvailabilityArgs) 
 	}
 	downstreamCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if _, err := s.hotelClient.GetRoom(downstreamCtx, args.RoomID); errors.Is(err, ErrNotFound) {
+	if _, err := s.roomReader.GetRoom(downstreamCtx, args.RoomID); errors.Is(err, ErrNotFound) {
 		return Availability{}, ErrNotFound
 	} else if err != nil {
 		return Availability{}, ErrHotelService

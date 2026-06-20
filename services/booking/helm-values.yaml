@@ -39,7 +39,8 @@ env:
     value: "/"
   - name: KAFKA_BROKERS
     value: "kafka.cdc.svc.cluster.local:9092"
-
+  - name: FEATURE_USE_REPLICA
+    value: "true"
 envFromSecrets:
   - name: DATABASE_URL
     secretName: booking-db

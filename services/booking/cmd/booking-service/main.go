@@ -176,7 +176,12 @@ func main() {
 	outboxPublisher := rabbitmq.NewPublisher(rabbitConn)
 	outboxDone := outbox.StartPublisher(ctx, repo, outboxPublisher, metrics, 5*time.Second, 10)
 
-	service := app.NewService(repo, repo, httpclient.NewHTTPHotelClient(cfg.HotelServiceURL), clock.System(), metrics)
+	roomReader := app.NewDualRoomReader(
+		postgres.NewReplicaRoomReader(pool),
+		httpclient.NewHTTPHotelClient(cfg.HotelServiceURL),
+		cfg.FeatureUseReplica,
+	)
+	service := app.NewService(repo, repo, roomReader, clock.System(), metrics)
 
 	replyConsumer := rabbitmq.NewConsumer(rabbitConn, service, contract.MaxRetries, slog.Default())
 	consumerDone := make(chan struct{})
