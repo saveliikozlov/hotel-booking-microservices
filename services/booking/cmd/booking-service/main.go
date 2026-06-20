@@ -13,6 +13,7 @@ import (
 	"time"
 
 	_ "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/docs/booking"
+	cdcadapter "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/cdc"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/httpclient"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/rabbitmq"
@@ -21,6 +22,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/migrate"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/outbox"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/transport/http"
+	sharedcdc "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/cdc"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/clock"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/config"
@@ -201,6 +203,43 @@ func main() {
 		}
 	}()
 
+	var roomProjectorDone chan struct{}
+	if len(cfg.KafkaBrokers) > 0 {
+		roomConsumer, err := sharedcdc.NewConsumer(sharedcdc.Config{
+			Brokers:  cfg.KafkaBrokers,
+			Topic:    cfg.KafkaRoomTopic,
+			GroupID:  cfg.KafkaRoomGroup,
+			ClientID: cfg.KafkaClientID,
+		}, cdcadapter.NewRoomProjector(repo, slog.Default()), slog.Default())
+		if err != nil {
+			slog.Error("init room replica consumer", "error", err)
+			os.Exit(1)
+		}
+		roomProjectorDone = make(chan struct{})
+		go func() {
+			defer close(roomProjectorDone)
+			const maxBackoff = 30 * time.Second
+			backoff := time.Second
+			for {
+				err := roomConsumer.Run(ctx)
+				if ctx.Err() != nil {
+					return
+				}
+				slog.Error("room replica consumer stopped; restarting", "error", err, "backoff", backoff)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(backoff):
+				}
+				if backoff *= 2; backoff > maxBackoff {
+					backoff = maxBackoff
+				}
+			}
+		}()
+	} else {
+		slog.Info("cdc room replica projector disabled", "reason", "KAFKA_BROKERS not set")
+	}
+
 	transport.RegisterRoutes(router, transport.NewHandler(service))
 
 	srv := &http.Server{
@@ -229,6 +268,9 @@ func main() {
 	}
 	<-outboxDone
 	<-consumerDone
+	if roomProjectorDone != nil {
+		<-roomProjectorDone
+	}
 }
 
 func isTraceable(r *http.Request) bool {

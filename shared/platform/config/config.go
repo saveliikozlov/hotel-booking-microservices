@@ -4,19 +4,25 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 )
 
 type BookingConfig struct {
-	Port             string
-	DatabaseURL      string
-	HotelServiceURL  string
-	GuestServiceURL  string
-	OtelEndpoint     string
-	RabbitMQHost     string
-	RabbitMQPort     string
-	RabbitMQUser     string
-	RabbitMQPassword string
-	RabbitMQVhost    string
+	Port              string
+	DatabaseURL       string
+	HotelServiceURL   string
+	GuestServiceURL   string
+	OtelEndpoint      string
+	RabbitMQHost      string
+	RabbitMQPort      string
+	RabbitMQUser      string
+	RabbitMQPassword  string
+	RabbitMQVhost     string
+	KafkaBrokers      []string
+	KafkaRoomTopic    string
+	KafkaRoomGroup    string
+	KafkaClientID     string
+	FeatureUseReplica bool
 }
 
 type HotelConfig struct {
@@ -53,16 +59,21 @@ type NotificationConfig struct {
 
 func LoadBooking() (BookingConfig, error) {
 	cfg := BookingConfig{
-		Port:             getenv("PORT", "8080"),
-		DatabaseURL:      os.Getenv("DATABASE_URL"),
-		HotelServiceURL:  os.Getenv("HOTEL_SERVICE_URL"),
-		GuestServiceURL:  os.Getenv("GUEST_SERVICE_URL"),
-		OtelEndpoint:     os.Getenv("OTEL_ENDPOINT"),
-		RabbitMQHost:     getenv("RABBITMQ_HOST", "localhost"),
-		RabbitMQPort:     getenv("RABBITMQ_PORT", "5672"),
-		RabbitMQUser:     getenv("RABBITMQ_USER", "guest"),
-		RabbitMQPassword: getenv("RABBITMQ_PASSWORD", "guest"),
-		RabbitMQVhost:    getenv("RABBITMQ_VHOST", "/"),
+		Port:              getenv("PORT", "8080"),
+		DatabaseURL:       os.Getenv("DATABASE_URL"),
+		HotelServiceURL:   os.Getenv("HOTEL_SERVICE_URL"),
+		GuestServiceURL:   os.Getenv("GUEST_SERVICE_URL"),
+		OtelEndpoint:      os.Getenv("OTEL_ENDPOINT"),
+		RabbitMQHost:      getenv("RABBITMQ_HOST", "localhost"),
+		RabbitMQPort:      getenv("RABBITMQ_PORT", "5672"),
+		RabbitMQUser:      getenv("RABBITMQ_USER", "guest"),
+		RabbitMQPassword:  getenv("RABBITMQ_PASSWORD", "guest"),
+		RabbitMQVhost:     getenv("RABBITMQ_VHOST", "/"),
+		KafkaBrokers:      splitAndTrim(os.Getenv("KAFKA_BROKERS")),
+		KafkaRoomTopic:    getenv("KAFKA_ROOM_TOPIC", "team-04.hotel.public.rooms"),
+		KafkaRoomGroup:    getenv("KAFKA_ROOM_GROUP", "team-04-booking-room-replica"),
+		KafkaClientID:     getenv("KAFKA_CLIENT_ID", "booking-service"),
+		FeatureUseReplica: boolEnv("FEATURE_USE_REPLICA"),
 	}
 	if cfg.DatabaseURL == "" {
 		return BookingConfig{}, fmt.Errorf("DATABASE_URL is required")
@@ -140,6 +151,29 @@ func getenv(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func boolEnv(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "true", "1", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
+func splitAndTrim(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	parts := strings.Split(value, ",")
+	result := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	return result
 }
 
 func positiveIntEnv(key string, fallback int) (int, error) {

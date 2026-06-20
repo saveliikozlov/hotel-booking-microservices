@@ -37,6 +37,8 @@ env:
     value: "changeme"
   - name: RABBITMQ_VHOST
     value: "/"
+  - name: KAFKA_BROKERS
+    value: "kafka.cdc.svc.cluster.local:9092"
 
 envFromSecrets:
   - name: DATABASE_URL
