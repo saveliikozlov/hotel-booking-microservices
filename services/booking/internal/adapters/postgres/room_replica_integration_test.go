@@ -34,7 +34,7 @@ func TestUpsertRoomReplicaIsLSNGuardedAndIdempotent(t *testing.T) {
 	hotelID := uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1")
 
 	insert := app.RoomReplica{ID: id, HotelID: hotelID, RoomNumber: "101", Type: "Double", PricePerNightCents: 10000, MaxGuests: 2, ReplicaLSN: 10}
-	if err := repo.UpsertRoomReplica(ctx, insert); err != nil {
+	if applied, err := repo.UpsertRoomReplica(ctx, insert); err != nil || !applied {
 		t.Fatalf("insert upsert: %v", err)
 	}
 	got, ok := readRoomReplica(t, ctx, pool, id)
@@ -45,7 +45,7 @@ func TestUpsertRoomReplicaIsLSNGuardedAndIdempotent(t *testing.T) {
 	stale := insert
 	stale.ReplicaLSN = 5
 	stale.PricePerNightCents = 99999
-	if err := repo.UpsertRoomReplica(ctx, stale); err != nil {
+	if applied, err := repo.UpsertRoomReplica(ctx, stale); err != nil || applied {
 		t.Fatalf("stale upsert: %v", err)
 	}
 	got, _ = readRoomReplica(t, ctx, pool, id)
@@ -57,7 +57,7 @@ func TestUpsertRoomReplicaIsLSNGuardedAndIdempotent(t *testing.T) {
 	update.ReplicaLSN = 20
 	update.PricePerNightCents = 12000
 	update.MaxGuests = 3
-	if err := repo.UpsertRoomReplica(ctx, update); err != nil {
+	if applied, err := repo.UpsertRoomReplica(ctx, update); err != nil || !applied {
 		t.Fatalf("update upsert: %v", err)
 	}
 	got, _ = readRoomReplica(t, ctx, pool, id)
@@ -66,7 +66,7 @@ func TestUpsertRoomReplicaIsLSNGuardedAndIdempotent(t *testing.T) {
 	}
 
 	del := app.RoomReplica{ID: id, ReplicaLSN: 25, IsDeleted: true}
-	if err := repo.UpsertRoomReplica(ctx, del); err != nil {
+	if applied, err := repo.UpsertRoomReplica(ctx, del); err != nil || !applied {
 		t.Fatalf("delete upsert: %v", err)
 	}
 	got, _ = readRoomReplica(t, ctx, pool, id)
@@ -75,7 +75,7 @@ func TestUpsertRoomReplicaIsLSNGuardedAndIdempotent(t *testing.T) {
 	}
 
 	redelivered := update
-	if err := repo.UpsertRoomReplica(ctx, redelivered); err != nil {
+	if applied, err := repo.UpsertRoomReplica(ctx, redelivered); err != nil || applied {
 		t.Fatalf("redelivered upsert: %v", err)
 	}
 	got, _ = readRoomReplica(t, ctx, pool, id)

@@ -6,8 +6,8 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
 )
 
-func (r *Repository) UpsertRoomReplica(ctx context.Context, room app.RoomReplica) error {
-	_, err := r.db.Exec(ctx, `
+func (r *Repository) UpsertRoomReplica(ctx context.Context, room app.RoomReplica) (bool, error) {
+	result, err := r.db.Exec(ctx, `
 		insert into room_replica (id, hotel_id, room_number, type, price_per_night_cents, max_guests, replica_lsn, is_deleted, updated_at)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, now())
 		on conflict (id) do update set
@@ -21,5 +21,8 @@ func (r *Repository) UpsertRoomReplica(ctx context.Context, room app.RoomReplica
 			updated_at = now()
 		where excluded.replica_lsn > room_replica.replica_lsn`,
 		room.ID, room.HotelID, room.RoomNumber, room.Type, room.PricePerNightCents, room.MaxGuests, room.ReplicaLSN, room.IsDeleted)
-	return err
+	if err != nil {
+		return false, err
+	}
+	return result.RowsAffected() > 0, nil
 }

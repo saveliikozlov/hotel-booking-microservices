@@ -12,7 +12,7 @@ import (
 )
 
 type RoomReplicaWriter interface {
-	UpsertRoomReplica(ctx context.Context, room app.RoomReplica) error
+	UpsertRoomReplica(ctx context.Context, room app.RoomReplica) (bool, error)
 }
 
 type RoomProjector struct {
@@ -35,12 +35,20 @@ func (p *RoomProjector) Project(ctx context.Context, message sharedcdc.Message) 
 	if err != nil {
 		return err
 	}
-	p.logger.InfoContext(ctx, "cdc room replica upsert",
+	applied, err := p.writer.UpsertRoomReplica(ctx, room)
+	if err != nil {
+		return err
+	}
+	messageText := "cdc room replica upsert skipped"
+	if applied {
+		messageText = "cdc room replica upsert applied"
+	}
+	p.logger.InfoContext(ctx, messageText,
 		"room_id", room.ID.String(),
 		"replica_lsn", room.ReplicaLSN,
 		"is_deleted", room.IsDeleted,
 	)
-	return p.writer.UpsertRoomReplica(ctx, room)
+	return nil
 }
 
 type roomMessage struct {

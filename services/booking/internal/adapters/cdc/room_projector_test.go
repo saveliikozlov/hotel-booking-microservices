@@ -1,9 +1,12 @@
 package cdc
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
@@ -12,16 +15,17 @@ import (
 )
 
 type fakeWriter struct {
-	rooms []app.RoomReplica
-	err   error
+	rooms   []app.RoomReplica
+	applied bool
+	err     error
 }
 
-func (f *fakeWriter) UpsertRoomReplica(_ context.Context, room app.RoomReplica) error {
+func (f *fakeWriter) UpsertRoomReplica(_ context.Context, room app.RoomReplica) (bool, error) {
 	if f.err != nil {
-		return f.err
+		return false, f.err
 	}
 	f.rooms = append(f.rooms, room)
-	return nil
+	return f.applied, nil
 }
 
 func discardLogger() *slog.Logger {
@@ -119,5 +123,53 @@ func TestProjectRejectsInvalidJSON(t *testing.T) {
 	projector := NewRoomProjector(&fakeWriter{}, discardLogger())
 	if err := projector.Project(context.Background(), sharedcdc.Message{Value: []byte(`{not json`)}); err == nil {
 		t.Fatal("Project accepted invalid JSON")
+	}
+}
+
+func TestProjectLogsAppliedUpsertAfterSuccessfulWrite(t *testing.T) {
+	var logs bytes.Buffer
+	projector := NewRoomProjector(
+		&fakeWriter{applied: true},
+		slog.New(slog.NewTextHandler(&logs, nil)),
+	)
+	value := []byte(`{"id":"` + roomIDText + `","__lsn":42,"__deleted":"false"}`)
+
+	if err := projector.Project(context.Background(), sharedcdc.Message{Value: value}); err != nil {
+		t.Fatalf("Project: %v", err)
+	}
+	if !strings.Contains(logs.String(), "cdc room replica upsert applied") {
+		t.Fatalf("logs = %q, want applied upsert message", logs.String())
+	}
+}
+
+func TestProjectLogsSkippedUpsertForStaleLSN(t *testing.T) {
+	var logs bytes.Buffer
+	projector := NewRoomProjector(
+		&fakeWriter{applied: false},
+		slog.New(slog.NewTextHandler(&logs, nil)),
+	)
+	value := []byte(`{"id":"` + roomIDText + `","__lsn":42,"__deleted":"false"}`)
+
+	if err := projector.Project(context.Background(), sharedcdc.Message{Value: value}); err != nil {
+		t.Fatalf("Project: %v", err)
+	}
+	if !strings.Contains(logs.String(), "cdc room replica upsert skipped") {
+		t.Fatalf("logs = %q, want skipped upsert message", logs.String())
+	}
+}
+
+func TestProjectDoesNotLogSuccessfulUpsertWhenWriteFails(t *testing.T) {
+	var logs bytes.Buffer
+	projector := NewRoomProjector(
+		&fakeWriter{err: errors.New("database unavailable")},
+		slog.New(slog.NewTextHandler(&logs, nil)),
+	)
+	value := []byte(`{"id":"` + roomIDText + `","__lsn":42,"__deleted":"false"}`)
+
+	if err := projector.Project(context.Background(), sharedcdc.Message{Value: value}); err == nil {
+		t.Fatal("Project succeeded, want database error")
+	}
+	if strings.Contains(logs.String(), "upsert applied") || strings.Contains(logs.String(), "upsert skipped") {
+		t.Fatalf("logs = %q, must not report a completed upsert", logs.String())
 	}
 }
