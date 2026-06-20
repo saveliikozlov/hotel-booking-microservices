@@ -9,7 +9,6 @@ import (
 func setBookingRequiredEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
-	t.Setenv("HOTEL_SERVICE_URL", "http://hotel")
 	t.Setenv("GUEST_SERVICE_URL", "http://guest")
 	t.Setenv("OTEL_ENDPOINT", "otel:4317")
 }

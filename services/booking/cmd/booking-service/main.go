@@ -14,7 +14,6 @@ import (
 
 	_ "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/docs/booking"
 	cdcadapter "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/cdc"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/httpclient"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/rabbitmq"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
@@ -176,12 +175,7 @@ func main() {
 	outboxPublisher := rabbitmq.NewPublisher(rabbitConn)
 	outboxDone := outbox.StartPublisher(ctx, repo, outboxPublisher, metrics, 5*time.Second, 10)
 
-	roomReader := app.NewDualRoomReader(
-		postgres.NewReplicaRoomReader(pool),
-		httpclient.NewHTTPHotelClient(cfg.HotelServiceURL),
-		cfg.FeatureUseReplica,
-	)
-	service := app.NewService(repo, repo, roomReader, clock.System(), metrics)
+	service := app.NewService(repo, repo, postgres.NewReplicaRoomReader(pool), clock.System(), metrics)
 
 	replyConsumer := rabbitmq.NewConsumer(rabbitConn, service, contract.MaxRetries, slog.Default())
 	consumerDone := make(chan struct{})

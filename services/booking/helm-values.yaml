@@ -21,8 +21,6 @@ env:
     value: "5002"
   - name: MAINTENANCE_MODE
     value: "false"
-  - name: HOTEL_SERVICE_URL
-    value: "http://hotel-service"
   - name: GUEST_SERVICE_URL
     value: "http://guest-service"
   - name: OTEL_ENDPOINT
@@ -39,8 +37,6 @@ env:
     value: "/"
   - name: KAFKA_BROKERS
     value: "kafka.cdc.svc.cluster.local:9092"
-  - name: FEATURE_USE_REPLICA
-    value: "true"
 envFromSecrets:
   - name: DATABASE_URL
     secretName: booking-db
