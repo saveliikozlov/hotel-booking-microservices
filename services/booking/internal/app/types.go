@@ -57,6 +57,17 @@ type RoomReplica struct {
 	IsDeleted          bool
 }
 
+type GuestReplica struct {
+	ID         uuid.UUID
+	FirstName  string
+	LastName   string
+	Email      string
+	Phone      string
+	CreatedAt  time.Time
+	ReplicaLSN int64
+	IsDeleted  bool
+}
+
 func (b StoredBooking) Public() Booking {
 	return Booking{
 		ID:              b.ID,

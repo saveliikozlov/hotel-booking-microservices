@@ -22,6 +22,21 @@ func TestLoadBookingDoesNotRequireServiceURLs(t *testing.T) {
 	}
 }
 
+func TestLoadBookingKafkaGuestDefaults(t *testing.T) {
+	setBookingRequiredEnv(t)
+
+	cfg, err := config.LoadBooking()
+	if err != nil {
+		t.Fatalf("LoadBooking: %v", err)
+	}
+	if cfg.KafkaGuestTopic != "team-04.guests.public.guests" {
+		t.Fatalf("KafkaGuestTopic = %q", cfg.KafkaGuestTopic)
+	}
+	if cfg.KafkaGuestGroup != "team-04-booking-guest-replica" {
+		t.Fatalf("KafkaGuestGroup = %q", cfg.KafkaGuestGroup)
+	}
+}
+
 func TestLoadBookingRabbitMQDefaults(t *testing.T) {
 	setBookingRequiredEnv(t)
 

@@ -19,6 +19,8 @@ type BookingConfig struct {
 	KafkaBrokers     []string
 	KafkaRoomTopic   string
 	KafkaRoomGroup   string
+	KafkaGuestTopic  string
+	KafkaGuestGroup  string
 	KafkaClientID    string
 }
 
@@ -67,6 +69,8 @@ func LoadBooking() (BookingConfig, error) {
 		KafkaBrokers:     splitAndTrim(os.Getenv("KAFKA_BROKERS")),
 		KafkaRoomTopic:   getenv("KAFKA_ROOM_TOPIC", "team-04.hotel.public.rooms"),
 		KafkaRoomGroup:   getenv("KAFKA_ROOM_GROUP", "team-04-booking-room-replica"),
+		KafkaGuestTopic:  getenv("KAFKA_GUEST_TOPIC", "team-04.guests.public.guests"),
+		KafkaGuestGroup:  getenv("KAFKA_GUEST_GROUP", "team-04-booking-guest-replica"),
 		KafkaClientID:    getenv("KAFKA_CLIENT_ID", "booking-service"),
 	}
 	if cfg.DatabaseURL == "" {

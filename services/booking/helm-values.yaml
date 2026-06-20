@@ -35,6 +35,10 @@ env:
     value: "/"
   - name: KAFKA_BROKERS
     value: "kafka.cdc.svc.cluster.local:9092"
+  - name: KAFKA_GUEST_TOPIC
+    value: "team-04.guests.public.guests"
+  - name: KAFKA_GUEST_GROUP
+    value: "team-04-booking-guest-replica"
 envFromSecrets:
   - name: DATABASE_URL
     secretName: booking-db

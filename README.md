@@ -252,9 +252,9 @@ from its own database, HotelService reserves or releases rooms in its own
 database, and NotificationService performs the post-confirmation action.
 
 BookingService no longer reads HotelService synchronously. Debezium streams room
-changes from the Hotel database through Kafka, and BookingService projects them
-into its own `room_replica` table. Saga steps also avoid synchronous peer reads;
-commands carry the data each participant needs.
+and guest changes through Kafka, and BookingService projects them into its own
+`room_replica` and `guest_replica` tables. Saga steps also avoid synchronous peer
+reads; commands carry the data each participant needs.
 
 Room reads are eventually consistent. During cold start, a room that has not
 yet arrived in `room_replica` is returned as `404`; there is no HTTP fallback to
@@ -286,8 +286,8 @@ container and volume. NotificationService is stateless and has no database.
 
 Booking owns bookings and saga state, Hotel owns room reservations, and each
 stateful message producer owns its Outbox and processed-message records. Prices
-are stored as integer cents. BookingService additionally owns the
-LSN-guarded `room_replica` read model populated from Kafka CDC messages.
+are stored as integer cents. BookingService additionally owns the LSN-guarded
+`room_replica` and `guest_replica` read models populated from Kafka CDC messages.
 
 ## Running Tests
 

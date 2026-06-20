@@ -202,7 +202,7 @@ func main() {
 		}
 	}()
 
-	var roomProjectorDone chan struct{}
+	var projectorDone []<-chan struct{}
 	if len(cfg.KafkaBrokers) > 0 {
 		roomConsumer, err := sharedcdc.NewConsumer(sharedcdc.Config{
 			Brokers:  cfg.KafkaBrokers,
@@ -214,29 +214,22 @@ func main() {
 			slog.Error("init room replica consumer", "error", err)
 			os.Exit(1)
 		}
-		roomProjectorDone = make(chan struct{})
-		go func() {
-			defer close(roomProjectorDone)
-			const maxBackoff = 30 * time.Second
-			backoff := time.Second
-			for {
-				err := roomConsumer.Run(ctx)
-				if ctx.Err() != nil {
-					return
-				}
-				slog.Error("room replica consumer stopped; restarting", "error", err, "backoff", backoff)
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(backoff):
-				}
-				if backoff *= 2; backoff > maxBackoff {
-					backoff = maxBackoff
-				}
-			}
-		}()
+		guestConsumer, err := sharedcdc.NewConsumer(sharedcdc.Config{
+			Brokers:  cfg.KafkaBrokers,
+			Topic:    cfg.KafkaGuestTopic,
+			GroupID:  cfg.KafkaGuestGroup,
+			ClientID: cfg.KafkaClientID,
+		}, cdcadapter.NewGuestProjector(repo, slog.Default()), slog.Default())
+		if err != nil {
+			slog.Error("init guest replica consumer", "error", err)
+			os.Exit(1)
+		}
+		projectorDone = append(projectorDone,
+			startCDCConsumer(ctx, "room", roomConsumer),
+			startCDCConsumer(ctx, "guest", guestConsumer),
+		)
 	} else {
-		slog.Info("cdc room replica projector disabled", "reason", "KAFKA_BROKERS not set")
+		slog.Info("cdc replica projectors disabled", "reason", "KAFKA_BROKERS not set")
 	}
 
 	transport.RegisterRoutes(router, transport.NewHandler(service))
@@ -267,9 +260,34 @@ func main() {
 	}
 	<-outboxDone
 	<-consumerDone
-	if roomProjectorDone != nil {
-		<-roomProjectorDone
+	for _, done := range projectorDone {
+		<-done
 	}
+}
+
+func startCDCConsumer(ctx context.Context, replica string, consumer *sharedcdc.Consumer) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		const maxBackoff = 30 * time.Second
+		backoff := time.Second
+		for {
+			err := consumer.Run(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Error(replica+" replica consumer stopped; restarting", "error", err, "backoff", backoff)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			if backoff *= 2; backoff > maxBackoff {
+				backoff = maxBackoff
+			}
+		}
+	}()
+	return done
 }
 
 func isTraceable(r *http.Request) bool {
