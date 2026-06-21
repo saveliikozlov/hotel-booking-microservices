@@ -30,9 +30,9 @@ const hotelCapacitySQL = `SELECT
     h.id AS hotelId,
     h.name AS hotelName,
     h.city AS city,
-    toInt64(rooms.roomCount) AS roomCount,
-    toInt64(rooms.totalCapacity) AS totalCapacity
-FROM hotels FINAL AS h
+    toInt64(r.roomCount) AS roomCount,
+    toInt64(r.totalCapacity) AS totalCapacity
+FROM hotels AS h FINAL
 LEFT JOIN (
     SELECT
         hotel_id,
@@ -41,7 +41,7 @@ LEFT JOIN (
     FROM rooms FINAL
     WHERE is_deleted = 'false'
     GROUP BY hotel_id
-) AS rooms ON rooms.hotel_id = h.id
+) AS r ON r.hotel_id = h.id
 WHERE h.is_deleted = 'false'
 ORDER BY totalCapacity DESC, hotelName ASC`
 
