@@ -14,7 +14,6 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/config"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/transport/http"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -36,7 +35,7 @@ func main() {
 	service := app.NewService(clickhouseadapter.NewRepository(client))
 
 	router := chi.NewRouter()
-	health.RegisterLiveness(router)
+	transport.RegisterHealthRoutes(router, client, 2*time.Second)
 	transport.RegisterRoutes(router, transport.NewHandler(service))
 
 	srv := &http.Server{

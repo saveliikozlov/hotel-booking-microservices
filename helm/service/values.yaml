@@ -28,6 +28,16 @@ startupProbe:
   failureThreshold: 30
   periodSeconds: 10
 
+livenessProbe:
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+readinessProbe:
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 3
+
 migrations:
   enabled: true
 
