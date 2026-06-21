@@ -44,6 +44,17 @@ func TestAnalyticsQueriesPreserveClickHouseReadModelContracts(t *testing.T) {
 				"toInt64(round(avg(price_per_night_cents))) AS averagePriceCents",
 			},
 		},
+		{
+			name: "guests summary",
+			sql:  guestsSummarySQL,
+			required: []string{
+				"FROM guests FINAL",
+				"WHERE is_deleted = 'false'",
+				"toInt64(count()) AS totalGuests",
+				"toInt64(countIf(created_at >= now('UTC') - INTERVAL 30 DAY)) AS guestsCreatedLast30Days",
+				"toInt64(uniqExactIf",
+			},
+		},
 	}
 
 	for _, test := range tests {

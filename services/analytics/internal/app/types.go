@@ -20,3 +20,9 @@ type RoomPriceSummary struct {
 	MaxPriceCents     int64  `json:"maxPriceCents"`
 	AveragePriceCents int64  `json:"averagePriceCents"`
 }
+
+type GuestsSummary struct {
+	TotalGuests             int64 `json:"totalGuests"`
+	GuestsCreatedLast30Days int64 `json:"guestsCreatedLast30Days"`
+	UniqueEmailDomains      int64 `json:"uniqueEmailDomains"`
+}

@@ -63,6 +63,19 @@ func TestRepositoryQueriesAgainstClickHouse(t *testing.T) {
 		t.Fatalf("RoomPriceSummary row = %+v, want %+v", roomPrices[0], wantRoomPrice)
 	}
 
+	guestsSummary, err := repository.GuestsSummary(ctx)
+	if err != nil {
+		t.Fatalf("GuestsSummary: %v", err)
+	}
+	wantGuestsSummary := app.GuestsSummary{
+		TotalGuests:             2,
+		GuestsCreatedLast30Days: 1,
+		UniqueEmailDomains:      2,
+	}
+	if guestsSummary != wantGuestsSummary {
+		t.Fatalf("GuestsSummary = %+v, want %+v", guestsSummary, wantGuestsSummary)
+	}
+
 	type guestCount struct {
 		Count int64 `json:"count"`
 	}
@@ -70,8 +83,8 @@ func TestRepositoryQueriesAgainstClickHouse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query guest fixture: %v", err)
 	}
-	if len(guests) != 1 || guests[0].Count != 1 {
-		t.Fatalf("active guest count = %+v, want 1", guests)
+	if len(guests) != 1 || guests[0].Count != 2 {
+		t.Fatalf("active guest count = %+v, want 2", guests)
 	}
 }
 
@@ -182,6 +195,9 @@ func seedAnalyticsTables(t *testing.T, ctx context.Context, client *Client) {
 			('g1', 'Current', 'Guest', 'current@example.com', '+10000000001', '2026-01-02 00:00:00.000000', 2, 'false'),
 			('g2', 'Removed', 'Guest', 'removed@example.com', '+10000000002', '2026-01-01 00:00:00.000000', 1, 'false'),
 			('g2', 'Removed', 'Guest', 'removed@example.com', '+10000000002', '2026-01-01 00:00:00.000000', 2, 'true')`,
+		`INSERT INTO guests SELECT
+			'g3', 'Recent', 'Guest', 'recent@another.test', '+10000000003',
+			now64(6, 'UTC') - INTERVAL 1 DAY, toInt64(1), 'false'`,
 	}
 	for _, statement := range statements {
 		if _, err := client.execute(ctx, statement); err != nil {

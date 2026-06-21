@@ -2,6 +2,7 @@ package clickhouse
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/app"
 )
@@ -62,4 +63,25 @@ ORDER BY roomCount DESC, roomType ASC`
 
 func (r *Repository) RoomPriceSummary(ctx context.Context) ([]app.RoomPriceSummary, error) {
 	return query[app.RoomPriceSummary](ctx, r.client, roomPriceSummarySQL)
+}
+
+const guestsSummarySQL = `SELECT
+    toInt64(count()) AS totalGuests,
+    toInt64(countIf(created_at >= now('UTC') - INTERVAL 30 DAY)) AS guestsCreatedLast30Days,
+    toInt64(uniqExactIf(
+        lower(arrayElement(splitByChar('@', email), 2)),
+        position(email, '@') > 0
+    )) AS uniqueEmailDomains
+FROM guests FINAL
+WHERE is_deleted = 'false'`
+
+func (r *Repository) GuestsSummary(ctx context.Context) (app.GuestsSummary, error) {
+	rows, err := query[app.GuestsSummary](ctx, r.client, guestsSummarySQL)
+	if err != nil {
+		return app.GuestsSummary{}, err
+	}
+	if len(rows) != 1 {
+		return app.GuestsSummary{}, fmt.Errorf("guests summary returned %d rows", len(rows))
+	}
+	return rows[0], nil
 }

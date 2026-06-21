@@ -18,6 +18,7 @@ type fakeService struct {
 	cities     []app.HotelsByCity
 	capacity   []app.HotelCapacity
 	roomPrices []app.RoomPriceSummary
+	guests     app.GuestsSummary
 	err        error
 }
 
@@ -31,6 +32,10 @@ func (f fakeService) HotelCapacity(context.Context) ([]app.HotelCapacity, error)
 
 func (f fakeService) RoomPriceSummary(context.Context) ([]app.RoomPriceSummary, error) {
 	return f.roomPrices, f.err
+}
+
+func (f fakeService) GuestsSummary(context.Context) (app.GuestsSummary, error) {
+	return f.guests, f.err
 }
 
 func newRouter(s transport.AnalyticsService) *chi.Mux {
@@ -102,10 +107,33 @@ func TestRoomPriceSummaryReturnsRows(t *testing.T) {
 	}
 }
 
+func TestGuestsSummaryReturnsAggregate(t *testing.T) {
+	r := newRouter(fakeService{guests: app.GuestsSummary{
+		TotalGuests:             2,
+		GuestsCreatedLast30Days: 1,
+		UniqueEmailDomains:      2,
+	}})
+
+	req := httptest.NewRequest(http.MethodGet, "/analytics/guests-summary", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var summary app.GuestsSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &summary); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if summary.TotalGuests != 2 || summary.GuestsCreatedLast30Days != 1 || summary.UniqueEmailDomains != 2 {
+		t.Fatalf("summary = %+v", summary)
+	}
+}
+
 func TestHandlerReturns503OnQueryError(t *testing.T) {
 	r := newRouter(fakeService{err: errors.New("clickhouse down")})
 
-	for _, path := range []string{"/analytics/hotels-by-city", "/analytics/hotel-capacity", "/analytics/room-price-summary"} {
+	for _, path := range []string{"/analytics/hotels-by-city", "/analytics/hotel-capacity", "/analytics/room-price-summary", "/analytics/guests-summary"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
