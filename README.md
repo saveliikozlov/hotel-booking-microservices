@@ -272,6 +272,51 @@ RabbitMQ, Outbox publication, and saga processing. The repository includes
 Grafana dashboards for service telemetry, messaging health, and saga progress
 under [observability](observability).
 
+## CDC Replication and Consistency
+
+### Why CDC uses Kafka instead of RabbitMQ
+
+HotelService and GuestService never know they are being replicated. Debezium
+reads their WAL (just log of every data change in db) and streams every committed
+row change to Kafka — including the initial snapshot and any writes that happen 
+outside the saga flow. Main point: we get a full, ordered history of the database 
+without touching the source service at all.
+
+RabbitMQ delivers and discards — once a message is consumed it is gone. A new
+consumer added later cannot replay history. Kafka keeps messages as a persistent
+log, so BookingService and ClickHouse can each read the full history independently.
+RabbitMQ is designed for services to talk to each other on purpose — a service
+sends a message because it decided to. HotelService has no reason to announce
+every room price edit to the rest of the system, so it never does. If we tried
+to replicate hotel data over RabbitMQ, we would have to modify HotelService to
+publish every table change, which breaks main point: the source service
+would now need to know who is consuming its data and why.
+
+### Accepted eventual-consistency anomaly
+
+When a hotel manager updates a room price in HotelService, the change reaches
+BookingService a few (or who knows how much) seconds later, after Debezium reads 
+the WAL, Kafka delivers the event, and the projector writes to `room_replica`.
+A booking created in that window will use the old price.
+
+We accept this, speed of sync is the trade-off. The LSN guard means
+an old event can never overwrite a newer replica row, but it does not shorten
+the replication lag itself. If `room_replica` is empty on start, we return `404`.
+No sunc HTTP requests anymore.
+
+### Removed coupling and replica flows
+
+BookingService's synchronous HotelService room lookup was removed. Booking
+creation and availability checks now read the local `room_replica`.
+BookingService also has `guest_replica` from GuestService CDC; guest
+validation itself remains an asynchronous RabbitMQ saga command.
+
+| Kafka topic                    | BookingService read model | ClickHouse table |
+|--------------------------------|---------------------------|------------------|
+| `team-04.hotel.public.hotels`  | No need :)                | `hotels`         |
+| `team-04.hotel.public.rooms`   | `room_replica`            | `rooms`          |
+| `team-04.guests.public.guests` | `guest_replica`           | `guests`         |
+
 ## Database
 
 Each stateful service owns a separate PostgreSQL database and migration history:
