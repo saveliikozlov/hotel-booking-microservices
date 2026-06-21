@@ -10,6 +10,8 @@ import (
 
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/app"
 )
 
 func TestRepositoryQueriesAgainstClickHouse(t *testing.T) {
@@ -41,6 +43,24 @@ func TestRepositoryQueriesAgainstClickHouse(t *testing.T) {
 	}
 	if capacity[1].HotelID != "h3" || capacity[1].RoomCount != 0 || capacity[1].TotalCapacity != 0 {
 		t.Fatalf("HotelCapacity second row = %+v, want active h3 with no rooms", capacity[1])
+	}
+
+	roomPrices, err := repository.RoomPriceSummary(ctx)
+	if err != nil {
+		t.Fatalf("RoomPriceSummary: %v", err)
+	}
+	if len(roomPrices) != 1 {
+		t.Fatalf("RoomPriceSummary row count = %d, want 1: %+v", len(roomPrices), roomPrices)
+	}
+	wantRoomPrice := app.RoomPriceSummary{
+		RoomType:          "Double",
+		RoomCount:         2,
+		MinPriceCents:     9000,
+		MaxPriceCents:     12000,
+		AveragePriceCents: 10500,
+	}
+	if roomPrices[0] != wantRoomPrice {
+		t.Fatalf("RoomPriceSummary row = %+v, want %+v", roomPrices[0], wantRoomPrice)
 	}
 
 	type guestCount struct {

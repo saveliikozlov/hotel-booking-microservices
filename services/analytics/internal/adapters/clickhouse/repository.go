@@ -48,3 +48,18 @@ ORDER BY totalCapacity DESC, hotelName ASC`
 func (r *Repository) HotelCapacity(ctx context.Context) ([]app.HotelCapacity, error) {
 	return query[app.HotelCapacity](ctx, r.client, hotelCapacitySQL)
 }
+
+const roomPriceSummarySQL = `SELECT
+    type AS roomType,
+    toInt64(count()) AS roomCount,
+    toInt64(min(price_per_night_cents)) AS minPriceCents,
+    toInt64(max(price_per_night_cents)) AS maxPriceCents,
+    toInt64(round(avg(price_per_night_cents))) AS averagePriceCents
+FROM rooms FINAL
+WHERE is_deleted = 'false'
+GROUP BY type
+ORDER BY roomCount DESC, roomType ASC`
+
+func (r *Repository) RoomPriceSummary(ctx context.Context) ([]app.RoomPriceSummary, error) {
+	return query[app.RoomPriceSummary](ctx, r.client, roomPriceSummarySQL)
+}

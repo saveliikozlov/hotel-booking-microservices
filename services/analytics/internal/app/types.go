@@ -12,3 +12,11 @@ type HotelCapacity struct {
 	RoomCount     int64  `json:"roomCount"`
 	TotalCapacity int64  `json:"totalCapacity"`
 }
+
+type RoomPriceSummary struct {
+	RoomType          string `json:"roomType"`
+	RoomCount         int64  `json:"roomCount"`
+	MinPriceCents     int64  `json:"minPriceCents"`
+	MaxPriceCents     int64  `json:"maxPriceCents"`
+	AveragePriceCents int64  `json:"averagePriceCents"`
+}

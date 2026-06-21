@@ -12,6 +12,7 @@ import (
 type AnalyticsService interface {
 	HotelsByCity(ctx context.Context) ([]app.HotelsByCity, error)
 	HotelCapacity(ctx context.Context) ([]app.HotelCapacity, error)
+	RoomPriceSummary(ctx context.Context) ([]app.RoomPriceSummary, error)
 }
 
 type Handler struct {
@@ -36,6 +37,16 @@ func (h *Handler) HotelCapacity(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.service.HotelCapacity(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "hotel-capacity query failed", "error", err)
+		httpjson.WriteError(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics store is unavailable")
+		return
+	}
+	httpjson.WriteJSON(w, http.StatusOK, rows)
+}
+
+func (h *Handler) RoomPriceSummary(w http.ResponseWriter, r *http.Request) {
+	rows, err := h.service.RoomPriceSummary(r.Context())
+	if err != nil {
+		slog.ErrorContext(r.Context(), "room-price-summary query failed", "error", err)
 		httpjson.WriteError(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics store is unavailable")
 		return
 	}

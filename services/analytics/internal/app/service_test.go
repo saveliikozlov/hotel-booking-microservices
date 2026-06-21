@@ -9,9 +9,10 @@ import (
 )
 
 type fakeQuerier struct {
-	cities   []app.HotelsByCity
-	capacity []app.HotelCapacity
-	err      error
+	cities     []app.HotelsByCity
+	capacity   []app.HotelCapacity
+	roomPrices []app.RoomPriceSummary
+	err        error
 }
 
 func (f fakeQuerier) HotelsByCity(context.Context) ([]app.HotelsByCity, error) {
@@ -20,6 +21,10 @@ func (f fakeQuerier) HotelsByCity(context.Context) ([]app.HotelsByCity, error) {
 
 func (f fakeQuerier) HotelCapacity(context.Context) ([]app.HotelCapacity, error) {
 	return f.capacity, f.err
+}
+
+func (f fakeQuerier) RoomPriceSummary(context.Context) ([]app.RoomPriceSummary, error) {
+	return f.roomPrices, f.err
 }
 
 func TestServiceReturnsHotelsByCity(t *testing.T) {
@@ -48,6 +53,19 @@ func TestServiceReturnsHotelCapacity(t *testing.T) {
 	}
 }
 
+func TestServiceReturnsRoomPriceSummary(t *testing.T) {
+	want := []app.RoomPriceSummary{{RoomType: "Double", RoomCount: 2, MinPriceCents: 9000, MaxPriceCents: 12000, AveragePriceCents: 10500}}
+	svc := app.NewService(fakeQuerier{roomPrices: want})
+
+	got, err := svc.RoomPriceSummary(context.Background())
+	if err != nil {
+		t.Fatalf("RoomPriceSummary: %v", err)
+	}
+	if len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
 func TestServicePropagatesError(t *testing.T) {
 	svc := app.NewService(fakeQuerier{err: errors.New("clickhouse down")})
 
@@ -56,5 +74,8 @@ func TestServicePropagatesError(t *testing.T) {
 	}
 	if _, err := svc.HotelCapacity(context.Background()); err == nil {
 		t.Fatal("HotelCapacity: expected error")
+	}
+	if _, err := svc.RoomPriceSummary(context.Background()); err == nil {
+		t.Fatal("RoomPriceSummary: expected error")
 	}
 }

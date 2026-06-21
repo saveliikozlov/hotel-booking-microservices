@@ -32,6 +32,18 @@ func TestAnalyticsQueriesPreserveClickHouseReadModelContracts(t *testing.T) {
 				"toInt64(r.totalCapacity) AS totalCapacity",
 			},
 		},
+		{
+			name: "room price summary",
+			sql:  roomPriceSummarySQL,
+			required: []string{
+				"FROM rooms FINAL",
+				"WHERE is_deleted = 'false'",
+				"toInt64(count()) AS roomCount",
+				"toInt64(min(price_per_night_cents)) AS minPriceCents",
+				"toInt64(max(price_per_night_cents)) AS maxPriceCents",
+				"toInt64(round(avg(price_per_night_cents))) AS averagePriceCents",
+			},
+		},
 	}
 
 	for _, test := range tests {

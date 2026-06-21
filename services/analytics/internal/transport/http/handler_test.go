@@ -15,9 +15,10 @@ import (
 )
 
 type fakeService struct {
-	cities   []app.HotelsByCity
-	capacity []app.HotelCapacity
-	err      error
+	cities     []app.HotelsByCity
+	capacity   []app.HotelCapacity
+	roomPrices []app.RoomPriceSummary
+	err        error
 }
 
 func (f fakeService) HotelsByCity(context.Context) ([]app.HotelsByCity, error) {
@@ -26,6 +27,10 @@ func (f fakeService) HotelsByCity(context.Context) ([]app.HotelsByCity, error) {
 
 func (f fakeService) HotelCapacity(context.Context) ([]app.HotelCapacity, error) {
 	return f.capacity, f.err
+}
+
+func (f fakeService) RoomPriceSummary(context.Context) ([]app.RoomPriceSummary, error) {
+	return f.roomPrices, f.err
 }
 
 func newRouter(s transport.AnalyticsService) *chi.Mux {
@@ -72,10 +77,35 @@ func TestHotelCapacityReturnsRows(t *testing.T) {
 	}
 }
 
+func TestRoomPriceSummaryReturnsRows(t *testing.T) {
+	r := newRouter(fakeService{roomPrices: []app.RoomPriceSummary{{
+		RoomType:          "Double",
+		RoomCount:         2,
+		MinPriceCents:     9000,
+		MaxPriceCents:     12000,
+		AveragePriceCents: 10500,
+	}}})
+
+	req := httptest.NewRequest(http.MethodGet, "/analytics/room-price-summary", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var rows []app.RoomPriceSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(rows) != 1 || rows[0].RoomType != "Double" || rows[0].AveragePriceCents != 10500 {
+		t.Fatalf("rows = %+v", rows)
+	}
+}
+
 func TestHandlerReturns503OnQueryError(t *testing.T) {
 	r := newRouter(fakeService{err: errors.New("clickhouse down")})
 
-	for _, path := range []string{"/analytics/hotels-by-city", "/analytics/hotel-capacity"} {
+	for _, path := range []string{"/analytics/hotels-by-city", "/analytics/hotel-capacity", "/analytics/room-price-summary"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
