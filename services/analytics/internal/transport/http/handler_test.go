@@ -1,0 +1,86 @@
+package http_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/app"
+	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/transport/http"
+)
+
+type fakeService struct {
+	cities   []app.HotelsByCity
+	capacity []app.HotelCapacity
+	err      error
+}
+
+func (f fakeService) HotelsByCity(context.Context) ([]app.HotelsByCity, error) {
+	return f.cities, f.err
+}
+
+func (f fakeService) HotelCapacity(context.Context) ([]app.HotelCapacity, error) {
+	return f.capacity, f.err
+}
+
+func newRouter(s transport.AnalyticsService) *chi.Mux {
+	r := chi.NewRouter()
+	transport.RegisterRoutes(r, transport.NewHandler(s))
+	return r
+}
+
+func TestHotelsByCityReturnsRows(t *testing.T) {
+	r := newRouter(fakeService{cities: []app.HotelsByCity{{City: "Kyiv", HotelCount: 4}}})
+
+	req := httptest.NewRequest(http.MethodGet, "/analytics/hotels-by-city", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var rows []app.HotelsByCity
+	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(rows) != 1 || rows[0].City != "Kyiv" || rows[0].HotelCount != 4 {
+		t.Fatalf("rows = %+v", rows)
+	}
+}
+
+func TestHotelCapacityReturnsRows(t *testing.T) {
+	r := newRouter(fakeService{capacity: []app.HotelCapacity{{HotelID: "h1", HotelName: "Grand", City: "Kyiv", RoomCount: 3, TotalCapacity: 9}}})
+
+	req := httptest.NewRequest(http.MethodGet, "/analytics/hotel-capacity", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var rows []app.HotelCapacity
+	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(rows) != 1 || rows[0].TotalCapacity != 9 {
+		t.Fatalf("rows = %+v", rows)
+	}
+}
+
+func TestHandlerReturns503OnQueryError(t *testing.T) {
+	r := newRouter(fakeService{err: errors.New("clickhouse down")})
+
+	for _, path := range []string{"/analytics/hotels-by-city", "/analytics/hotel-capacity"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("GET %s = %d, want 503", path, rec.Code)
+		}
+	}
+}

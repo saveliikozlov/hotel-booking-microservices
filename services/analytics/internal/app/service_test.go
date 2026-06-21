@@ -1,0 +1,60 @@
+package app_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/app"
+)
+
+type fakeQuerier struct {
+	cities   []app.HotelsByCity
+	capacity []app.HotelCapacity
+	err      error
+}
+
+func (f fakeQuerier) HotelsByCity(context.Context) ([]app.HotelsByCity, error) {
+	return f.cities, f.err
+}
+
+func (f fakeQuerier) HotelCapacity(context.Context) ([]app.HotelCapacity, error) {
+	return f.capacity, f.err
+}
+
+func TestServiceReturnsHotelsByCity(t *testing.T) {
+	want := []app.HotelsByCity{{City: "Kyiv", HotelCount: 2}}
+	svc := app.NewService(fakeQuerier{cities: want})
+
+	got, err := svc.HotelsByCity(context.Background())
+	if err != nil {
+		t.Fatalf("HotelsByCity: %v", err)
+	}
+	if len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestServiceReturnsHotelCapacity(t *testing.T) {
+	want := []app.HotelCapacity{{HotelID: "h1", HotelName: "Grand", City: "Kyiv", RoomCount: 3, TotalCapacity: 9}}
+	svc := app.NewService(fakeQuerier{capacity: want})
+
+	got, err := svc.HotelCapacity(context.Background())
+	if err != nil {
+		t.Fatalf("HotelCapacity: %v", err)
+	}
+	if len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestServicePropagatesError(t *testing.T) {
+	svc := app.NewService(fakeQuerier{err: errors.New("clickhouse down")})
+
+	if _, err := svc.HotelsByCity(context.Background()); err == nil {
+		t.Fatal("HotelsByCity: expected error")
+	}
+	if _, err := svc.HotelCapacity(context.Background()); err == nil {
+		t.Fatal("HotelCapacity: expected error")
+	}
+}
