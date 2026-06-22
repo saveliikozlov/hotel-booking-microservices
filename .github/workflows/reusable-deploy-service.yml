@@ -1,0 +1,62 @@
+name: Reusable service deployment
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: Kubernetes service and Helm release name
+        required: true
+        type: string
+      values-file:
+        description: Service Helm values file
+        required: true
+        type: string
+      image:
+        description: Artifact Registry image repository
+        required: true
+        type: string
+      image-tag:
+        description: Immutable image tag to deploy
+        required: true
+        type: string
+    secrets:
+      KUBECONFIG_DATA:
+        required: true
+
+env:
+  NAMESPACE: team-04
+
+jobs:
+  deploy:
+    name: Deploy to GKE
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-${{ inputs.service }}-team-04
+      cancel-in-progress: false
+      queue: max
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup kubectl
+        run: |
+          echo "${{ secrets.KUBECONFIG_DATA }}" | base64 -d > /tmp/kubeconfig.yaml
+          echo "KUBECONFIG=/tmp/kubeconfig.yaml" >> "$GITHUB_ENV"
+
+      - name: Deploy with Helm
+        run: |
+          helm upgrade --install ${{ inputs.service }} ./helm/service \
+            --namespace ${{ env.NAMESPACE }} \
+            --values ${{ inputs.values-file }} \
+            --set image.repository=${{ inputs.image }} \
+            --set image.tag=${{ inputs.image-tag }} \
+            --atomic \
+            --wait \
+            --timeout 5m
+
+      - name: Verify deployment
+        run: |
+          kubectl rollout status deployment/${{ inputs.service }} \
+            -n ${{ env.NAMESPACE }} \
+            --timeout=5m

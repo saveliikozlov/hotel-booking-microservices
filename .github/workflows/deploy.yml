@@ -1,0 +1,251 @@
+name: Services CI/CD
+
+on:
+  push:
+    paths:
+      - 'migrations/**'
+      - 'services/analytics/**'
+      - 'services/booking/**'
+      - 'services/guest/**'
+      - 'services/hotel/**'
+      - 'services/notification/**'
+      - 'services/topology-migrator/**'
+      - 'shared/**'
+      - 'helm/service/**'
+      - 'helm/topology/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/deploy.yml'
+      - '.github/workflows/reusable-ci.yml'
+      - '.github/workflows/reusable-build-service.yml'
+      - '.github/workflows/reusable-deploy-service.yml'
+      - '.github/workflows/reusable-topology-gate.yml'
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'migrations/**'
+      - 'services/analytics/**'
+      - 'services/booking/**'
+      - 'services/guest/**'
+      - 'services/hotel/**'
+      - 'services/notification/**'
+      - 'services/topology-migrator/**'
+      - 'shared/**'
+      - 'helm/service/**'
+      - 'helm/topology/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'docs/booking/**'
+      - 'docs/guest/**'
+      - 'docs/hotel/**'
+      - 'docs/notification/**'
+      - '.github/workflows/deploy.yml'
+      - '.github/workflows/reusable-ci.yml'
+      - '.github/workflows/reusable-build-service.yml'
+      - '.github/workflows/reusable-deploy-service.yml'
+      - '.github/workflows/reusable-topology-gate.yml'
+
+jobs:
+  changes:
+    name: Detect affected components
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      analytics: ${{ steps.filter.outputs.analytics }}
+      booking: ${{ steps.filter.outputs.booking }}
+      guest: ${{ steps.filter.outputs.guest }}
+      hotel: ${{ steps.filter.outputs.hotel }}
+      notification: ${{ steps.filter.outputs.notification }}
+      topology: ${{ steps.filter.outputs.topology }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            analytics:
+              - 'services/analytics/**'
+              - 'shared/**'
+              - 'helm/service/**'
+              - 'go.mod'
+              - 'go.sum'
+              - '.github/workflows/deploy.yml'
+              - '.github/workflows/reusable-build-service.yml'
+              - '.github/workflows/reusable-deploy-service.yml'
+            booking:
+              - 'migrations/**'
+              - 'services/booking/**'
+              - 'shared/**'
+              - 'helm/service/**'
+              - 'go.mod'
+              - 'go.sum'
+              - '.github/workflows/deploy.yml'
+              - '.github/workflows/reusable-build-service.yml'
+              - '.github/workflows/reusable-deploy-service.yml'
+            guest:
+              - 'migrations/**'
+              - 'services/guest/**'
+              - 'shared/**'
+              - 'helm/service/**'
+              - 'go.mod'
+              - 'go.sum'
+              - '.github/workflows/deploy.yml'
+              - '.github/workflows/reusable-build-service.yml'
+              - '.github/workflows/reusable-deploy-service.yml'
+            hotel:
+              - 'migrations/**'
+              - 'services/hotel/**'
+              - 'shared/**'
+              - 'helm/service/**'
+              - 'go.mod'
+              - 'go.sum'
+              - '.github/workflows/deploy.yml'
+              - '.github/workflows/reusable-build-service.yml'
+              - '.github/workflows/reusable-deploy-service.yml'
+            notification:
+              - 'services/notification/**'
+              - 'shared/**'
+              - 'helm/service/**'
+              - 'go.mod'
+              - 'go.sum'
+              - '.github/workflows/deploy.yml'
+              - '.github/workflows/reusable-build-service.yml'
+              - '.github/workflows/reusable-deploy-service.yml'
+            topology:
+              - 'services/topology-migrator/**'
+              - 'shared/messaging/contract/**'
+              - 'helm/topology/**'
+              - 'go.mod'
+              - 'go.sum'
+              - '.github/workflows/deploy.yml'
+              - '.github/workflows/reusable-topology-gate.yml'
+
+  ci:
+    name: Build & Test
+    uses: ./.github/workflows/reusable-ci.yml
+
+  build-analytics:
+    name: Build AnalyticsService
+    needs: [changes, ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.analytics == 'true'
+    uses: ./.github/workflows/reusable-build-service.yml
+    with:
+      service: analytics-service
+      dockerfile: services/analytics/Dockerfile
+    secrets: inherit
+
+  build-booking:
+    name: Build BookingService
+    needs: [changes, ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.booking == 'true'
+    uses: ./.github/workflows/reusable-build-service.yml
+    with:
+      service: booking-service
+      dockerfile: services/booking/Dockerfile
+    secrets: inherit
+
+  build-guest:
+    name: Build GuestService
+    needs: [changes, ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.guest == 'true'
+    uses: ./.github/workflows/reusable-build-service.yml
+    with:
+      service: guest-service
+      dockerfile: services/guest/Dockerfile
+    secrets: inherit
+
+  build-hotel:
+    name: Build HotelService
+    needs: [changes, ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.hotel == 'true'
+    uses: ./.github/workflows/reusable-build-service.yml
+    with:
+      service: hotel-service
+      dockerfile: services/hotel/Dockerfile
+    secrets: inherit
+
+  build-notification:
+    name: Build NotificationService
+    needs: [changes, ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.notification == 'true'
+    uses: ./.github/workflows/reusable-build-service.yml
+    with:
+      service: notification-service
+      dockerfile: services/notification/Dockerfile
+    secrets: inherit
+
+  topology:
+    name: Gate on RabbitMQ topology
+    needs: [changes, ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.ci.result == 'success'
+    uses: ./.github/workflows/reusable-topology-gate.yml
+    with:
+      deploy: ${{ needs.changes.outputs.topology == 'true' }}
+      image-tag: ${{ github.sha }}
+    secrets: inherit
+
+  deploy-analytics:
+    name: Deploy AnalyticsService
+    needs: [changes, build-analytics]
+    if: always() && needs.changes.outputs.analytics == 'true' && needs.build-analytics.result == 'success'
+    uses: ./.github/workflows/reusable-deploy-service.yml
+    with:
+      service: analytics-service
+      values-file: services/analytics/helm-values.yaml
+      image: ${{ needs.build-analytics.outputs.image }}
+      image-tag: ${{ github.sha }}
+    secrets: inherit
+
+  deploy-booking:
+    name: Deploy BookingService
+    needs: [changes, build-booking, topology]
+    if: always() && needs.changes.outputs.booking == 'true' && needs.build-booking.result == 'success' && needs.topology.result == 'success'
+    uses: ./.github/workflows/reusable-deploy-service.yml
+    with:
+      service: booking-service
+      values-file: services/booking/helm-values.yaml
+      image: ${{ needs.build-booking.outputs.image }}
+      image-tag: ${{ github.sha }}
+    secrets: inherit
+
+  deploy-guest:
+    name: Deploy GuestService
+    needs: [changes, build-guest, topology]
+    if: always() && needs.changes.outputs.guest == 'true' && needs.build-guest.result == 'success' && needs.topology.result == 'success'
+    uses: ./.github/workflows/reusable-deploy-service.yml
+    with:
+      service: guest-service
+      values-file: services/guest/helm-values.yaml
+      image: ${{ needs.build-guest.outputs.image }}
+      image-tag: ${{ github.sha }}
+    secrets: inherit
+
+  deploy-hotel:
+    name: Deploy HotelService
+    needs: [changes, build-hotel, topology]
+    if: always() && needs.changes.outputs.hotel == 'true' && needs.build-hotel.result == 'success' && needs.topology.result == 'success'
+    uses: ./.github/workflows/reusable-deploy-service.yml
+    with:
+      service: hotel-service
+      values-file: services/hotel/helm-values.yaml
+      image: ${{ needs.build-hotel.outputs.image }}
+      image-tag: ${{ github.sha }}
+    secrets: inherit
+
+  deploy-notification:
+    name: Deploy NotificationService
+    needs: [changes, build-notification, topology]
+    if: always() && needs.changes.outputs.notification == 'true' && needs.build-notification.result == 'success' && needs.topology.result == 'success'
+    uses: ./.github/workflows/reusable-deploy-service.yml
+    with:
+      service: notification-service
+      values-file: services/notification/helm-values.yaml
+      image: ${{ needs.build-notification.outputs.image }}
+      image-tag: ${{ github.sha }}
+    secrets: inherit

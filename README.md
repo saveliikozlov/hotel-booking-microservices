@@ -1,12 +1,13 @@
 # Hotel Booking System
 
-Go-based distributed hotel booking system split into four runtime services and
+Go-based distributed hotel booking system split into five runtime services and
 one infrastructure migrator:
 
 - `hotel-service`: hotels, rooms, and room reservations
 - `booking-service`: bookings and orchestration of the booking saga
 - `guest-service`: guest profiles and saga guest validation
 - `notification-service`: confirmation delivery after a booking is confirmed
+- `analytics-service`: ClickHouse-backed OLAP read endpoints
 - `topology-migrator`: declares RabbitMQ exchanges, queues, bindings, and DLQs
 
 The services use separate PostgreSQL databases and coordinate booking creation
@@ -25,6 +26,7 @@ Public URLs:
 - GuestService: `http://guest-team-04.34.116.253.250.nip.io`
 - HotelService: `http://hotel-team-04.34.116.253.250.nip.io`
 - NotificationService: `http://notification-team-04.34.116.253.250.nip.io`
+- AnalyticsService: `http://team-04.analytics.34.116.253.250.nip.io`
 
 Readiness probes:
 
@@ -33,9 +35,10 @@ curl http://booking-team-04.34.116.253.250.nip.io/readyz
 curl http://guest-team-04.34.116.253.250.nip.io/readyz
 curl http://hotel-team-04.34.116.253.250.nip.io/readyz
 curl http://notification-team-04.34.116.253.250.nip.io/readyz
+curl http://team-04.analytics.34.116.253.250.nip.io/readyz
 ```
 
-For Booking, Guest, and Hotel, `/readyz` checks database connectivity.
+For Booking, Guest, Hotel, and Analytics, `/readyz` checks database connectivity.
 Notification is stateless, so its readiness endpoint reports process readiness.
 All services also expose `/healthz` for liveness.
 
@@ -46,25 +49,24 @@ All services also expose `/healthz` for liveness.
 
 ### How to trigger a new deploy
 
-Pushes to the `develop` branch run the service CI/CD workflows when relevant
-files change:
-
-- [.github/workflows/deploy-booking.yml](.github/workflows/deploy-booking.yml)
-- [.github/workflows/deploy-guest.yml](.github/workflows/deploy-guest.yml)
-- [.github/workflows/deploy-hotel.yml](.github/workflows/deploy-hotel.yml)
-- [.github/workflows/deploy-notification.yml](.github/workflows/deploy-notification.yml)
+Pushes to the `develop` branch run the unified
+[service CI/CD workflow](.github/workflows/deploy.yml) when relevant files
+change. Reusable workflows provide the common CI, image build, topology gate,
+and service deployment jobs.
 
 Push to any other branch run CI when relevant files change. A qualifying push
 to `develop` also builds and deploys the affected service:
 
 1. **CI** - builds the module, checks formatting, runs `staticcheck`, unit and
    integration tests, and runs `gosec`.
-2. **Build and push** - builds the service and topology-migrator images and
-   pushes commit-SHA and `latest` tags to Google Artifact Registry.
-3. **RabbitMQ topology** - runs the topology Helm release before the service
-   rollout so required exchanges, queues, bindings, and DLQs exist.
-4. **Deploy** - runs `helm upgrade --install` in `team-04`, applies database
-   migrations where enabled, updates the image, and waits for the rollout.
+2. **Build and push** - builds affected service images and pushes commit-SHA
+   and `latest` tags to Google Artifact Registry.
+3. **RabbitMQ topology** - builds and deploys the topology migrator when its
+   sources change; otherwise it verifies the existing release. Messaging
+   service rollouts wait for this gate. Analytics does not depend on it.
+4. **Deploy** - runs an atomic `helm upgrade --install` in `team-04`, applies
+   database migrations where enabled, updates the image, and waits for the
+   rollout. Deployments are serialized per service.
 
 To deploy a new version, merge or push the changes to `develop`:
 
