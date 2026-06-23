@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"time"
 )
@@ -82,13 +83,39 @@ func (c *Consumer) Run(ctx context.Context) (runErr error) {
 		)
 	}()
 
+	idle := false
 	for {
 		message, err := c.source.FetchMessage(ctx)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return nil
 			}
+			if errors.Is(err, io.EOF) {
+				// No partition assigned — idle standby in the consumer group.
+				// Stay in the group without closing the reader so a rebalance
+				// can hand us the partition without a full rejoin.
+				if !idle {
+					c.logger.InfoContext(ctx, "cdc consumer became standby; no partition assigned",
+						"topic", c.config.Topic,
+						"group_id", c.config.GroupID,
+					)
+					idle = true
+				}
+				if err := c.waitForRetry(ctx); err != nil {
+					return nil
+				}
+				continue
+			}
 			return fmt.Errorf("fetch cdc message: %w", err)
+		}
+
+		if idle {
+			c.logger.InfoContext(ctx, "cdc consumer acquired partition; now active",
+				"topic", message.Topic,
+				"partition", message.Partition,
+				"group_id", c.config.GroupID,
+			)
+			idle = false
 		}
 
 		if err := c.projectWithRetry(ctx, message); err != nil {
