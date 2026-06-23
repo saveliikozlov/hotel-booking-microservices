@@ -319,6 +319,67 @@ validation itself remains an asynchronous RabbitMQ saga command.
 | `team-04.hotel.public.rooms`   | `room_replica`            | `rooms`          |
 | `team-04.guests.public.guests` | `guest_replica`           | `guests`         |
 
+
+### Processing guarantees with multiple pods
+
+The projector is at-least-once. The shared consumer in `shared/cdc/consumer.go` sets
+`EnableAutoCommit=false` and doesn't commit the Kafka offset until Project has returned
+successfully. If a pod dies in the window between projecting and committing, the
+offset stays put, so when it restarts Kafka hands it the same message again and
+it gets projected a second time. Nothing gets lost, however, some things can be seen twice.
+
+Two things stop that "twice" from corrupting data:
+
+- The first is the LSN guard, which makes the upsert idempotent. Every replica row
+keeps the Debezium `__lsn` in `replica_lsn`, and the upsert only writes when the incoming
+LSN is newer: `... on conflict (id) do update set ... where excluded.replica_lsn > room_replica.replica_lsn`.
+A redelivered or out-of-order event always carries an LSN that's <= what's already stored, so
+the `WHERE` fails and nothing changes. Replay an old "price = 100" event over a newer "price = 120"
+row and it just bounces off. Arrival order doesn't matter here, only the LSN does,
+*that's what keeps us from losing updates*.
+
+
+- The second is the `Kafka consumer group`, which keeps two pods off the same work.
+All the BookingService pods share one GroupID, and Kafka hands each partition to exactly
+one pod in that group, so two pods never touch the same partition at the same time.
+Scale up, or lose a pod, and Kafka reshuffles the partitions to whoever's left, picking up
+from the last committed offset. More pods means more partitions running in
+parallel — more throughput, not double work.
+
+So at-least-once delivery can still redeliver a message, but the LSN guard makes reprocessing
+it a no-op and the consumer group stops two pods from racing on the same partition.
+That's what lets us run several replicas without stepping on each other.
+
+### Replication slot and WAL growth
+
+Debezium reads each source database through a PostgreSQL replication slot.
+The slot is basically a bookmark: "Debezium has read up to here." Postgres holds every
+WAL change past that bookmark until the slot confirms it's been read, which is what
+lets the projector go down and still catch up later without dropping anything.
+
+The trouble is when our side stops reading for a long stretch, say the projector's
+dead or the Debezium source is broken. The bookmark stops moving, so Postgres
+keeps piling up WAL it isn't allowed to throw away. That WAL sits on the
+database's disk, and once the disk fills, the source database
+can't write anymore and falls over.
+
+So a CDC outage on our side can take down a source service that doesn't even know
+we exist. That's the part that bites: a dead projector isn't a "stale replica" we
+can shrug off until later. Someone has to restart it and delete the old slots it left behind.
+
+### AnalyticsService
+
+Read-only OLAP service over ClickHouse, deployed at
+`http://team-04.analytics.34.116.253.250.nip.io`. It only reads — never writes to
+ClickHouse. Every query uses `FINAL` and filters `is_deleted = 'false'`.
+
+| Endpoint | Returns |
+|----------|---------|
+| `GET /analytics/hotels-by-city` | Hotel count grouped by city |
+| `GET /analytics/hotel-capacity` | Total room capacity per hotel |
+| `GET /analytics/room-price-summary` | Room price aggregates |
+| `GET /analytics/guests-summary` | Guest totals (repeat vs new) |
+
 ## Database
 
 Each stateful service owns a separate PostgreSQL database and migration history:
