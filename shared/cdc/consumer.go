@@ -41,7 +41,7 @@ type messageSource interface {
 // Consumer projects Kafka records and commits their offsets only after success.
 type Consumer struct {
 	config    Config
-	source    messageSource
+	newSource func() messageSource
 	projector Projector
 	logger    *slog.Logger
 }
@@ -55,26 +55,37 @@ func NewConsumer(config Config, projector Projector, logger *slog.Logger) (*Cons
 	if projector == nil {
 		return nil, fmt.Errorf("cdc projector is required")
 	}
-	return newConsumer(config, newKafkaSource(config), projector, logger), nil
+	// Each Run builds its own reader so a restart after a failure reconnects
+	// instead of reusing a kafka-go reader that was closed on the prior exit.
+	return newConsumerFromFactory(config, func() messageSource { return newKafkaSource(config) }, projector, logger), nil
 }
 
+// newConsumer injects a single source reused across Run calls. Tests that only
+// invoke Run once use this; recreation behavior is covered with a factory.
 func newConsumer(config Config, source messageSource, projector Projector, logger *slog.Logger) *Consumer {
+	return newConsumerFromFactory(config, func() messageSource { return source }, projector, logger)
+}
+
+func newConsumerFromFactory(config Config, newSource func() messageSource, projector Projector, logger *slog.Logger) *Consumer {
 	config = config.withDefaults()
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Consumer{config: config, source: source, projector: projector, logger: logger}
+	return &Consumer{config: config, newSource: newSource, projector: projector, logger: logger}
 }
 
-// Run consumes records until cancellation or an unrecoverable processing error.
+// Run consumes records until cancellation or an unrecoverable fetch error.
+// A non-nil error means the reader is spent; the caller should back off and
+// call Run again to reconnect with a fresh reader.
 func (c *Consumer) Run(ctx context.Context) (runErr error) {
+	source := c.newSource()
 	c.logger.InfoContext(ctx, "cdc consumer started",
 		"topic", c.config.Topic,
 		"group_id", c.config.GroupID,
 		"client_id", c.config.ClientID,
 	)
 	defer func() {
-		if err := c.source.Close(); err != nil && runErr == nil {
+		if err := source.Close(); err != nil && runErr == nil {
 			runErr = fmt.Errorf("close cdc consumer: %w", err)
 		}
 		c.logger.InfoContext(context.WithoutCancel(ctx), "cdc consumer stopped",
@@ -83,24 +94,26 @@ func (c *Consumer) Run(ctx context.Context) (runErr error) {
 		)
 	}()
 
-	idle := false
+	eofStreak := 0
 	for {
-		message, err := c.source.FetchMessage(ctx)
+		message, err := source.FetchMessage(ctx)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return nil
 			}
 			if errors.Is(err, io.EOF) {
-				// No partition assigned — idle standby in the consumer group.
-				// Stay in the group without closing the reader so a rebalance
-				// can hand us the partition without a full rejoin.
-				if !idle {
-					c.logger.InfoContext(ctx, "cdc consumer became standby; no partition assigned",
-						"topic", c.config.Topic,
-						"group_id", c.config.GroupID,
-					)
-					idle = true
+				// EOF usually means the reader is temporarily recovering or already stuck.
+				// Try the same reader a few times so short blips do not force a group rejoin.
+				// If EOF keeps repeating, exit Run and let the caller build a fresh reader.
+				eofStreak++
+				if eofStreak >= c.config.MaxEOFRetries {
+					return fmt.Errorf("fetch cdc message: persistent EOF after %d attempts", eofStreak)
 				}
+				c.logger.DebugContext(ctx, "cdc fetch returned EOF; retrying on same reader",
+					"topic", c.config.Topic,
+					"group_id", c.config.GroupID,
+					"eof_streak", eofStreak,
+				)
 				if err := c.waitForRetry(ctx); err != nil {
 					return nil
 				}
@@ -108,15 +121,7 @@ func (c *Consumer) Run(ctx context.Context) (runErr error) {
 			}
 			return fmt.Errorf("fetch cdc message: %w", err)
 		}
-
-		if idle {
-			c.logger.InfoContext(ctx, "cdc consumer acquired partition; now active",
-				"topic", message.Topic,
-				"partition", message.Partition,
-				"group_id", c.config.GroupID,
-			)
-			idle = false
-		}
+		eofStreak = 0
 
 		if err := c.projectWithRetry(ctx, message); err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -124,7 +129,7 @@ func (c *Consumer) Run(ctx context.Context) (runErr error) {
 			}
 			return err
 		}
-		if err := c.commitWithRetry(ctx, message); err != nil {
+		if err := c.commitWithRetry(ctx, source, message); err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return nil
 			}
@@ -163,9 +168,9 @@ func (c *Consumer) projectWithRetry(ctx context.Context, message Message) error 
 	}
 }
 
-func (c *Consumer) commitWithRetry(ctx context.Context, message Message) error {
+func (c *Consumer) commitWithRetry(ctx context.Context, source messageSource, message Message) error {
 	for attempt := 1; ; attempt++ {
-		err := c.source.CommitMessage(ctx, message)
+		err := source.CommitMessage(ctx, message)
 		if err == nil {
 			return nil
 		}

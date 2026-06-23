@@ -11,8 +11,14 @@ import (
 	"time"
 )
 
+type fetchResult struct {
+	msg Message
+	err error
+}
+
 type sourceStub struct {
 	messages    []Message
+	fetchSeq    []fetchResult
 	fetchErr    error
 	commitErr   error
 	commitErrs  []error
@@ -29,6 +35,15 @@ func (s *sourceStub) FetchMessage(ctx context.Context) (Message, error) {
 	case <-ctx.Done():
 		return Message{}, ctx.Err()
 	default:
+	}
+	if len(s.fetchSeq) > 0 {
+		result := s.fetchSeq[0]
+		s.fetchSeq = s.fetchSeq[1:]
+		if result.err != nil {
+			return Message{}, result.err
+		}
+		s.events = append(s.events, "fetch")
+		return result.msg, nil
 	}
 	if len(s.messages) == 0 {
 		if s.fetchErr != nil {
@@ -302,5 +317,91 @@ func TestConsumerReturnsFetchFailure(t *testing.T) {
 	err := consumer.Run(ctx)
 	if !errors.Is(err, fetchErr) {
 		t.Fatalf("Run error = %v, want %v", err, fetchErr)
+	}
+}
+
+func TestConsumerRecreatesReaderOnRestart(t *testing.T) {
+	// First reader delivers one message, then fetch fails with a non-EOF
+	// error (a broker drop). The caller restarts Run, which must build a
+	// fresh reader and resume proving a spent reader is never reused.
+	dropErr := errors.New("broker dropped")
+	first := &sourceStub{messages: []Message{{Topic: "rooms", Offset: 1}}, fetchErr: dropErr}
+	ctx, cancel := context.WithCancel(context.Background())
+	second := &sourceStub{messages: []Message{{Topic: "rooms", Offset: 2}}, commitHook: cancel}
+
+	built := 0
+	sources := []messageSource{first, second}
+	factory := func() messageSource {
+		s := sources[built]
+		built++
+		return s
+	}
+
+	var projected []int64
+	consumer := newConsumerFromFactory(validConfig(), factory, projectorFunc(func(_ context.Context, message Message) error {
+		projected = append(projected, message.Offset)
+		return nil
+	}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	if err := consumer.Run(context.Background()); !errors.Is(err, dropErr) {
+		t.Fatalf("first Run error = %v, want %v", err, dropErr)
+	}
+	if err := consumer.Run(ctx); err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+
+	if built != 2 {
+		t.Fatalf("readers built = %d, want 2 (reader recreated on restart)", built)
+	}
+	if !first.closed || !second.closed {
+		t.Fatalf("both readers must be closed: first=%v second=%v", first.closed, second.closed)
+	}
+	if len(projected) != 2 || projected[0] != 1 || projected[1] != 2 {
+		t.Fatalf("projected offsets = %v, want [1 2]", projected)
+	}
+}
+
+func TestConsumerStopsAfterPersistentEOF(t *testing.T) {
+	source := &sourceStub{fetchErr: io.EOF}
+	cfg := validConfig()
+	cfg.MaxEOFRetries = 3
+	consumer := newConsumer(cfg, source, projectorFunc(func(context.Context, Message) error {
+		return nil
+	}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	err := consumer.Run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "persistent EOF") {
+		t.Fatalf("Run error = %v, want persistent EOF", err)
+	}
+	if source.fetchCalls != 3 {
+		t.Fatalf("fetch calls = %d, want 3", source.fetchCalls)
+	}
+}
+
+func TestConsumerResetsEOFStreakAfterMessage(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	source := &sourceStub{
+		fetchSeq: []fetchResult{
+			{err: io.EOF},
+			{err: io.EOF},
+			{msg: Message{Topic: "rooms", Offset: 5}},
+		},
+		commitHook: cancel,
+	}
+	cfg := validConfig()
+	cfg.MaxEOFRetries = 3 // two transient EOFs must not trip the limit
+	projections := 0
+	consumer := newConsumer(cfg, source, projectorFunc(func(context.Context, Message) error {
+		projections++
+		return nil
+	}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	if err := consumer.Run(ctx); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if projections != 1 {
+		t.Fatalf("projections = %d, want 1", projections)
 	}
 }

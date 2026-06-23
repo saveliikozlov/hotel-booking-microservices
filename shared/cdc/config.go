@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-const defaultRetryBackoff = time.Second
+const (
+	defaultRetryBackoff  = time.Second
+	defaultMaxEOFRetries = 10
+)
 
 // Config identifies one CDC topic and the consumer group projecting it.
 type Config struct {
@@ -15,11 +18,19 @@ type Config struct {
 	GroupID      string
 	ClientID     string
 	RetryBackoff time.Duration
+	// MaxEOFRetries is the number of consecutive EOFs we tolerate before
+	// treating the Kafka reader as stuck. Short EOF bursts can happen while the
+	// reader is recovering; a long streak means Run should exit so the caller can
+	// create a fresh reader.
+	MaxEOFRetries int
 }
 
 func (c Config) withDefaults() Config {
 	if c.RetryBackoff == 0 {
 		c.RetryBackoff = defaultRetryBackoff
+	}
+	if c.MaxEOFRetries == 0 {
+		c.MaxEOFRetries = defaultMaxEOFRetries
 	}
 	return c
 }
@@ -44,6 +55,9 @@ func (c Config) validate() error {
 	}
 	if c.RetryBackoff < 0 {
 		return fmt.Errorf("cdc retry backoff cannot be negative")
+	}
+	if c.MaxEOFRetries < 0 {
+		return fmt.Errorf("cdc max eof retries cannot be negative")
 	}
 	return nil
 }
