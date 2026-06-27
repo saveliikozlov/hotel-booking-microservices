@@ -81,6 +81,25 @@ func TestServiceAvailabilityReturnsNotFoundForUnknownRoom(t *testing.T) {
 	}
 }
 
+func TestServiceCreateReportsRoomReplicaFailure(t *testing.T) {
+	roomID := uuid.New()
+	repo := &fakeBookingCreator{}
+	roomReader := fakeHotelClient{err: errors.New("database unavailable")}
+	m, _ := NewMetrics()
+	svc := NewService(repo, &fakeSagaRepo{}, roomReader, fixedClock, m)
+
+	_, err := svc.Create(context.Background(), CreateBookingArgs{
+		RoomID:       roomID,
+		GuestIDs:     []uuid.UUID{uuid.New()},
+		CheckInDate:  "2099-06-01",
+		CheckOutDate: "2099-06-03",
+	})
+
+	if !errors.Is(err, ErrRoomReplicaUnavailable) {
+		t.Fatalf("error = %v, want ErrRoomReplicaUnavailable", err)
+	}
+}
+
 func TestServiceAvailabilityReturnsUnavailableForOverlap(t *testing.T) {
 	roomID := uuid.New()
 	repo := &fakeBookingCreator{overlap: true}

@@ -1,0 +1,33 @@
+{
+  "name": "sink-team04",
+  "config": {
+    "connector.class": "com.clickhouse.kafka.connect.ClickHouseSinkConnector",
+    "hostname": "clickhouse.cdc.svc.cluster.local",
+    "port": "8123",
+    "database": "team_04",
+    "username": "default",
+    "password": "<CLICKHOUSE_PASSWORD>",
+
+    "topics": "team-04.hotel.public.hotels,team-04.hotel.public.rooms,team-04.guests.public.guests",
+    "topic2TableMap": "team-04.hotel.public.hotels=hotels,team-04.hotel.public.rooms=rooms,team-04.guests.public.guests=guests",
+
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "false",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "false",
+
+    "exactlyOnce": "false",
+    "clickhouseSettings": "input_format_skip_unknown_fields=1,date_time_input_format=best_effort",
+
+    "errors.tolerance": "all",
+    "errors.deadletterqueue.topic.name": "dlq.clickhouse.team04",
+    "errors.deadletterqueue.topic.replication.factor": "1",
+    "errors.deadletterqueue.context.headers.enable": "true",
+
+    "transforms": "rename_fields,drop_extra",
+    "transforms.rename_fields.type": "org.apache.kafka.connect.transforms.ReplaceField$Value",
+    "transforms.rename_fields.renames": "__lsn:replica_lsn,__deleted:is_deleted",
+    "transforms.drop_extra.type": "org.apache.kafka.connect.transforms.ReplaceField$Value",
+    "transforms.drop_extra.exclude": "__op,__ts_ms,__table"
+  }
+}

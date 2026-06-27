@@ -13,7 +13,7 @@ import (
 	"time"
 
 	_ "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/docs/booking"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/httpclient"
+	cdcadapter "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/cdc"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/rabbitmq"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
@@ -21,6 +21,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/migrate"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/outbox"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/transport/http"
+	sharedcdc "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/cdc"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/clock"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/config"
@@ -174,7 +175,7 @@ func main() {
 	outboxPublisher := rabbitmq.NewPublisher(rabbitConn)
 	outboxDone := outbox.StartPublisher(ctx, repo, outboxPublisher, metrics, 5*time.Second, 10)
 
-	service := app.NewService(repo, repo, httpclient.NewHTTPHotelClient(cfg.HotelServiceURL), clock.System(), metrics)
+	service := app.NewService(repo, repo, postgres.NewReplicaRoomReader(pool), clock.System(), metrics)
 
 	replyConsumer := rabbitmq.NewConsumer(rabbitConn, service, contract.MaxRetries, slog.Default())
 	consumerDone := make(chan struct{})
@@ -200,6 +201,36 @@ func main() {
 			}
 		}
 	}()
+
+	var projectorDone []<-chan struct{}
+	if len(cfg.KafkaBrokers) > 0 {
+		roomConsumer, err := sharedcdc.NewConsumer(sharedcdc.Config{
+			Brokers:  cfg.KafkaBrokers,
+			Topic:    cfg.KafkaRoomTopic,
+			GroupID:  cfg.KafkaRoomGroup,
+			ClientID: cfg.KafkaClientID,
+		}, cdcadapter.NewRoomProjector(repo, slog.Default()), slog.Default())
+		if err != nil {
+			slog.Error("init room replica consumer", "error", err)
+			os.Exit(1)
+		}
+		guestConsumer, err := sharedcdc.NewConsumer(sharedcdc.Config{
+			Brokers:  cfg.KafkaBrokers,
+			Topic:    cfg.KafkaGuestTopic,
+			GroupID:  cfg.KafkaGuestGroup,
+			ClientID: cfg.KafkaClientID,
+		}, cdcadapter.NewGuestProjector(repo, slog.Default()), slog.Default())
+		if err != nil {
+			slog.Error("init guest replica consumer", "error", err)
+			os.Exit(1)
+		}
+		projectorDone = append(projectorDone,
+			startCDCConsumer(ctx, "room", roomConsumer),
+			startCDCConsumer(ctx, "guest", guestConsumer),
+		)
+	} else {
+		slog.Info("cdc replica projectors disabled", "reason", "KAFKA_BROKERS not set")
+	}
 
 	transport.RegisterRoutes(router, transport.NewHandler(service))
 
@@ -229,6 +260,34 @@ func main() {
 	}
 	<-outboxDone
 	<-consumerDone
+	for _, done := range projectorDone {
+		<-done
+	}
+}
+
+func startCDCConsumer(ctx context.Context, replica string, consumer *sharedcdc.Consumer) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		const maxBackoff = 30 * time.Second
+		backoff := time.Second
+		for {
+			err := consumer.Run(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Error(replica+" replica consumer stopped; restarting", "error", err, "backoff", backoff)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			if backoff *= 2; backoff > maxBackoff {
+				backoff = maxBackoff
+			}
+		}
+	}()
+	return done
 }
 
 func isTraceable(r *http.Request) bool {

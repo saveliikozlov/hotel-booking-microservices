@@ -1,4 +1,4 @@
-replicaCount: 2
+replicaCount: 3
 
 image:
   pullPolicy: Always
@@ -21,10 +21,6 @@ env:
     value: "5002"
   - name: MAINTENANCE_MODE
     value: "false"
-  - name: HOTEL_SERVICE_URL
-    value: "http://hotel-service"
-  - name: GUEST_SERVICE_URL
-    value: "http://guest-service"
   - name: OTEL_ENDPOINT
     value: "otel-collector-opentelemetry-collector.team-04.svc.cluster.local:4317"
   - name: RABBITMQ_HOST
@@ -37,7 +33,12 @@ env:
     value: "changeme"
   - name: RABBITMQ_VHOST
     value: "/"
-
+  - name: KAFKA_BROKERS
+    value: "kafka.cdc.svc.cluster.local:9092"
+  - name: KAFKA_GUEST_TOPIC
+    value: "team-04.guests.public.guests"
+  - name: KAFKA_GUEST_GROUP
+    value: "team-04-booking-guest-replica"
 envFromSecrets:
   - name: DATABASE_URL
     secretName: booking-db

@@ -1,0 +1,32 @@
+replicaCount: 1
+
+image:
+  pullPolicy: Always
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+ingress:
+  enabled: true
+  host: team-04.analytics.34.116.253.250.nip.io
+  ingressClassName: nginx
+
+migrations:
+  enabled: false
+
+env:
+  - name: PORT
+    value: "8080"
+  - name: CLICKHOUSE_URL
+    value: "http://clickhouse.cdc.svc.cluster.local:8123"
+  - name: CLICKHOUSE_DATABASE
+    value: "team_04"
+  - name: CLICKHOUSE_USER
+    value: "default"
+
+envFromSecrets:
+  - name: CLICKHOUSE_PASSWORD
+    secretName: clickhouse-creds
+    secretKey: password

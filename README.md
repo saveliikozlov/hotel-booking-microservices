@@ -1,12 +1,13 @@
 # Hotel Booking System
 
-Go-based distributed hotel booking system split into four runtime services and
+Go-based distributed hotel booking system split into five runtime services and
 one infrastructure migrator:
 
 - `hotel-service`: hotels, rooms, and room reservations
 - `booking-service`: bookings and orchestration of the booking saga
 - `guest-service`: guest profiles and saga guest validation
 - `notification-service`: confirmation delivery after a booking is confirmed
+- `analytics-service`: ClickHouse-backed OLAP read endpoints
 - `topology-migrator`: declares RabbitMQ exchanges, queues, bindings, and DLQs
 
 The services use separate PostgreSQL databases and coordinate booking creation
@@ -25,6 +26,7 @@ Public URLs:
 - GuestService: `http://guest-team-04.34.116.253.250.nip.io`
 - HotelService: `http://hotel-team-04.34.116.253.250.nip.io`
 - NotificationService: `http://notification-team-04.34.116.253.250.nip.io`
+- AnalyticsService: `http://team-04.analytics.34.116.253.250.nip.io`
 
 Readiness probes:
 
@@ -33,9 +35,10 @@ curl http://booking-team-04.34.116.253.250.nip.io/readyz
 curl http://guest-team-04.34.116.253.250.nip.io/readyz
 curl http://hotel-team-04.34.116.253.250.nip.io/readyz
 curl http://notification-team-04.34.116.253.250.nip.io/readyz
+curl http://team-04.analytics.34.116.253.250.nip.io/readyz
 ```
 
-For Booking, Guest, and Hotel, `/readyz` checks database connectivity.
+For Booking, Guest, Hotel, and Analytics, `/readyz` checks database connectivity.
 Notification is stateless, so its readiness endpoint reports process readiness.
 All services also expose `/healthz` for liveness.
 
@@ -46,25 +49,24 @@ All services also expose `/healthz` for liveness.
 
 ### How to trigger a new deploy
 
-Pushes to the `develop` branch run the service CI/CD workflows when relevant
-files change:
-
-- [.github/workflows/deploy-booking.yml](.github/workflows/deploy-booking.yml)
-- [.github/workflows/deploy-guest.yml](.github/workflows/deploy-guest.yml)
-- [.github/workflows/deploy-hotel.yml](.github/workflows/deploy-hotel.yml)
-- [.github/workflows/deploy-notification.yml](.github/workflows/deploy-notification.yml)
+Pushes to the `develop` branch run the unified
+[service CI/CD workflow](.github/workflows/deploy.yml) when relevant files
+change. Reusable workflows provide the common CI, image build, topology gate,
+and service deployment jobs.
 
 Push to any other branch run CI when relevant files change. A qualifying push
 to `develop` also builds and deploys the affected service:
 
 1. **CI** - builds the module, checks formatting, runs `staticcheck`, unit and
    integration tests, and runs `gosec`.
-2. **Build and push** - builds the service and topology-migrator images and
-   pushes commit-SHA and `latest` tags to Google Artifact Registry.
-3. **RabbitMQ topology** - runs the topology Helm release before the service
-   rollout so required exchanges, queues, bindings, and DLQs exist.
-4. **Deploy** - runs `helm upgrade --install` in `team-04`, applies database
-   migrations where enabled, updates the image, and waits for the rollout.
+2. **Build and push** - builds affected service images and pushes commit-SHA
+   and `latest` tags to Google Artifact Registry.
+3. **RabbitMQ topology** - builds and deploys the topology migrator when its
+   sources change; otherwise it verifies the existing release. Messaging
+   service rollouts wait for this gate. Analytics does not depend on it.
+4. **Deploy** - runs an atomic `helm upgrade --install` in `team-04`, applies
+   database migrations where enabled, updates the image, and waits for the
+   rollout. Deployments are serialized per service.
 
 To deploy a new version, merge or push the changes to `develop`:
 
@@ -211,7 +213,7 @@ Confirmation is automatic; there is no public manual-confirm endpoint.
 
 - A booking is created as `Pending` together with saga state and an Outbox
   command in one database transaction.
-- Booking creation synchronously reads HotelService to validate the room,
+- Booking creation reads the local `room_replica` table to validate the room,
   enforce capacity, and calculate the total price.
 - Guest validation, room reservation, confirmation notification, and saga
   completion run asynchronously through RabbitMQ.
@@ -251,9 +253,14 @@ and advances the state machine from reply events. GuestService validates guests
 from its own database, HotelService reserves or releases rooms in its own
 database, and NotificationService performs the post-confirmation action.
 
-The only synchronous cross-service business call is BookingService reading room
-reference data from HotelService before the saga starts. Saga steps do not read
-peer services synchronously; commands carry the data each participant needs.
+BookingService no longer reads HotelService synchronously. Debezium streams room
+and guest changes through Kafka, and BookingService projects them into its own
+`room_replica` and `guest_replica` tables. Saga steps also avoid synchronous peer
+reads; commands carry the data each participant needs.
+
+Room reads are eventually consistent. During cold start, a room that has not
+yet arrived in `room_replica` is returned as `404`; there is no HTTP fallback to
+HotelService. Replica database failures return `503 replica_unavailable`.
 
 Booking, Guest, and Hotel publish saga events with Transactional Outboxes. Their
 RabbitMQ connections reconnect after broker interruptions, consumers restart
@@ -266,6 +273,112 @@ OpenTelemetry propagates trace and correlation context across HTTP, PostgreSQL,
 RabbitMQ, Outbox publication, and saga processing. The repository includes
 Grafana dashboards for service telemetry, messaging health, and saga progress
 under [observability](observability).
+
+## CDC Replication and Consistency
+
+### Why CDC uses Kafka instead of RabbitMQ
+
+HotelService and GuestService never know they are being replicated. Debezium
+reads their WAL (just log of every data change in db) and streams every committed
+row change to Kafka — including the initial snapshot and any writes that happen 
+outside the saga flow. Main point: we get a full, ordered history of the database 
+without touching the source service at all.
+
+RabbitMQ delivers and discards — once a message is consumed it is gone. A new
+consumer added later cannot replay history. Kafka keeps messages as a persistent
+log, so BookingService and ClickHouse can each read the full history independently.
+RabbitMQ is designed for services to talk to each other on purpose — a service
+sends a message because it decided to. HotelService has no reason to announce
+every room price edit to the rest of the system, so it never does. If we tried
+to replicate hotel data over RabbitMQ, we would have to modify HotelService to
+publish every table change, which breaks main point: the source service
+would now need to know who is consuming its data and why.
+
+### Accepted eventual-consistency anomaly
+
+When a hotel manager updates a room price in HotelService, the change reaches
+BookingService a few (or who knows how much) seconds later, after Debezium reads 
+the WAL, Kafka delivers the event, and the projector writes to `room_replica`.
+A booking created in that window will use the old price.
+
+We accept this, speed of sync is the trade-off. The LSN guard means
+an old event can never overwrite a newer replica row, but it does not shorten
+the replication lag itself. If `room_replica` is empty on start, we return `404`.
+No sunc HTTP requests anymore.
+
+### Removed coupling and replica flows
+
+BookingService's synchronous HotelService room lookup was removed. Booking
+creation and availability checks now read the local `room_replica`.
+BookingService also has `guest_replica` from GuestService CDC; guest
+validation itself remains an asynchronous RabbitMQ saga command.
+
+| Kafka topic                    | BookingService read model | ClickHouse table |
+|--------------------------------|---------------------------|------------------|
+| `team-04.hotel.public.hotels`  | No need :)                | `hotels`         |
+| `team-04.hotel.public.rooms`   | `room_replica`            | `rooms`          |
+| `team-04.guests.public.guests` | `guest_replica`           | `guests`         |
+
+
+### Processing guarantees with multiple pods
+
+The projector is at-least-once. The shared consumer in `shared/cdc/consumer.go` sets
+`EnableAutoCommit=false` and doesn't commit the Kafka offset until Project has returned
+successfully. If a pod dies in the window between projecting and committing, the
+offset stays put, so when it restarts Kafka hands it the same message again and
+it gets projected a second time. Nothing gets lost, however, some things can be seen twice.
+
+Two things stop that "twice" from corrupting data:
+
+- The first is the LSN guard, which makes the upsert idempotent. Every replica row
+keeps the Debezium `__lsn` in `replica_lsn`, and the upsert only writes when the incoming
+LSN is newer: `... on conflict (id) do update set ... where excluded.replica_lsn > room_replica.replica_lsn`.
+A redelivered or out-of-order event always carries an LSN that's <= what's already stored, so
+the `WHERE` fails and nothing changes. Replay an old "price = 100" event over a newer "price = 120"
+row and it just bounces off. Arrival order doesn't matter here, only the LSN does,
+*that's what keeps us from losing updates*.
+
+
+- The second is the `Kafka consumer group`, which keeps two pods off the same work.
+All the BookingService pods share one GroupID, and Kafka hands each partition to exactly
+one pod in that group, so two pods never touch the same partition at the same time.
+Scale up, or lose a pod, and Kafka reshuffles the partitions to whoever's left, picking up
+from the last committed offset. More pods means more partitions running in
+parallel — more throughput, not double work.
+
+So at-least-once delivery can still redeliver a message, but the LSN guard makes reprocessing
+it a no-op and the consumer group stops two pods from racing on the same partition.
+That's what lets us run several replicas without stepping on each other.
+
+### Replication slot and WAL growth
+
+Debezium reads each source database through a PostgreSQL replication slot.
+The slot is basically a bookmark: "Debezium has read up to here." Postgres holds every
+WAL change past that bookmark until the slot confirms it's been read, which is what
+lets the projector go down and still catch up later without dropping anything.
+
+The trouble is when our side stops reading for a long stretch, say the projector's
+dead or the Debezium source is broken. The bookmark stops moving, so Postgres
+keeps piling up WAL it isn't allowed to throw away. That WAL sits on the
+database's disk, and once the disk fills, the source database
+can't write anymore and falls over.
+
+So a CDC outage on our side can take down a source service that doesn't even know
+we exist. That's the part that bites: a dead projector isn't a "stale replica" we
+can shrug off until later. Someone has to restart it and delete the old slots it left behind.
+
+### AnalyticsService
+
+Read-only OLAP service over ClickHouse, deployed at
+`http://team-04.analytics.34.116.253.250.nip.io`. It only reads — never writes to
+ClickHouse. Every query uses `FINAL` and filters `is_deleted = 'false'`.
+
+| Endpoint | Returns |
+|----------|---------|
+| `GET /analytics/hotels-by-city` | Hotel count grouped by city |
+| `GET /analytics/hotel-capacity` | Total room capacity per hotel |
+| `GET /analytics/room-price-summary` | Room price aggregates |
+| `GET /analytics/guests-summary` | Guest totals (repeat vs new) |
 
 ## Database
 
@@ -281,7 +394,8 @@ container and volume. NotificationService is stateless and has no database.
 
 Booking owns bookings and saga state, Hotel owns room reservations, and each
 stateful message producer owns its Outbox and processed-message records. Prices
-are stored as integer cents.
+are stored as integer cents. BookingService additionally owns the LSN-guarded
+`room_replica` and `guest_replica` read models populated from Kafka CDC messages.
 
 ## Running Tests
 

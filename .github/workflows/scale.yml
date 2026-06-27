@@ -1,0 +1,50 @@
+name: Scale service
+
+on:
+  workflow_dispatch:
+    inputs:
+      service:
+        description: Service to scale
+        required: true
+        type: choice
+        options:
+          - booking-service
+          - guest-service
+          - hotel-service
+          - notification-service
+      replicas:
+        description: Replica count
+        required: true
+        default: '2'
+
+env:
+  NAMESPACE: team-04
+
+jobs:
+  scale:
+    name: Scale ${{ inputs.service }} to ${{ inputs.replicas }} replicas
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup kubectl
+        run: |
+          echo "${{ secrets.KUBECONFIG_DATA }}" | base64 -d > /tmp/kubeconfig.yaml
+          echo "KUBECONFIG=/tmp/kubeconfig.yaml" >> "$GITHUB_ENV"
+
+      - name: Scale
+        run: |
+          helm upgrade ${{ inputs.service }} ./helm/service \
+            --namespace ${{ env.NAMESPACE }} \
+            --reuse-values \
+            --set replicaCount=${{ inputs.replicas }} \
+            --wait \
+            --timeout 2m
+
+      - name: Verify
+        run: |
+          kubectl rollout status deployment/${{ inputs.service }} \
+            -n ${{ env.NAMESPACE }} \
+            --timeout=2m
