@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,8 +13,9 @@ import (
 )
 
 type Config struct {
-	IssuerURL string
-	Audience  string
+	IssuerURL                     string
+	Audience                      string
+	BackchannelInsecureSkipVerify bool
 }
 
 type BearerAuthenticator struct {
@@ -32,6 +34,10 @@ func NewBearerAuthenticator(ctx context.Context, cfg Config, logger *slog.Logger
 		logger = slog.Default()
 	}
 
+	if cfg.BackchannelInsecureSkipVerify {
+		ctx = oidc.ClientContext(ctx, insecureBackchannelClient())
+	}
+
 	provider, err := oidc.NewProvider(ctx, cfg.IssuerURL)
 	if err != nil {
 		return nil, fmt.Errorf("discover OIDC provider: %w", err)
@@ -40,6 +46,13 @@ func NewBearerAuthenticator(ctx context.Context, cfg Config, logger *slog.Logger
 		verifier: provider.Verifier(&oidc.Config{ClientID: cfg.Audience}),
 		logger:   logger,
 	}, nil
+}
+
+func insecureBackchannelClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// #nosec G402 -- The assignment's dev Keycloak ingress uses a self-signed backchannel certificate. Production keeps this flag off.
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	return &http.Client{Transport: transport}
 }
 
 func (a *BearerAuthenticator) Middleware(next http.Handler) http.Handler {

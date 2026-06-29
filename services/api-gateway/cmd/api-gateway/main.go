@@ -31,8 +31,9 @@ func main() {
 	}
 
 	authenticator, err := gatewayauth.NewBearerAuthenticator(ctx, gatewayauth.Config{
-		IssuerURL: cfg.OIDCIssuerURL,
-		Audience:  cfg.OIDCAudience,
+		IssuerURL:                     cfg.OIDCIssuerURL,
+		Audience:                      cfg.OIDCAudience,
+		BackchannelInsecureSkipVerify: cfg.OIDCBackchannelInsecureSkipVerify,
 	}, logger)
 	if err != nil {
 		logger.Error("auth setup error", "error", err)

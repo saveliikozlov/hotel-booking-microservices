@@ -21,7 +21,10 @@ import (
 
 func TestBearerAuthenticatorAcceptsValidToken(t *testing.T) {
 	issuer := newTestIssuer(t)
-	authenticator := newAuthenticator(t, issuer.URL, "shop-web")
+	authenticator := newAuthenticator(t, gatewayauth.Config{
+		IssuerURL: issuer.URL,
+		Audience:  "shop-web",
+	})
 	token := issuer.token(t, tokenClaims{
 		Issuer:   issuer.URL,
 		Subject:  "alice-sub",
@@ -47,7 +50,10 @@ func TestBearerAuthenticatorAcceptsValidToken(t *testing.T) {
 
 func TestBearerAuthenticatorRejectsInvalidRequests(t *testing.T) {
 	issuer := newTestIssuer(t)
-	authenticator := newAuthenticator(t, issuer.URL, "shop-web")
+	authenticator := newAuthenticator(t, gatewayauth.Config{
+		IssuerURL: issuer.URL,
+		Audience:  "shop-web",
+	})
 	validClaims := tokenClaims{
 		Issuer:   issuer.URL,
 		Subject:  "alice-sub",
@@ -102,6 +108,45 @@ func TestBearerAuthenticatorRejectsInvalidRequests(t *testing.T) {
 	}
 }
 
+func TestBearerAuthenticatorSupportsSelfSignedBackchannelWhenConfigured(t *testing.T) {
+	issuer := newTestTLSIssuer(t)
+	authenticator := newAuthenticator(t, gatewayauth.Config{
+		IssuerURL:                     issuer.URL,
+		Audience:                      "shop-web",
+		BackchannelInsecureSkipVerify: true,
+	})
+	token := issuer.token(t, tokenClaims{
+		Issuer:   issuer.URL,
+		Subject:  "alice-sub",
+		Audience: "shop-web",
+		Expiry:   time.Now().Add(time.Hour).Unix(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/hotels", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	authenticator.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBearerAuthenticatorRejectsSelfSignedBackchannelByDefault(t *testing.T) {
+	issuer := newTestTLSIssuer(t)
+
+	_, err := gatewayauth.NewBearerAuthenticator(context.Background(), gatewayauth.Config{
+		IssuerURL: issuer.URL,
+		Audience:  "shop-web",
+	}, slog.New(slog.NewTextHandler(&strings.Builder{}, nil)))
+	if err == nil {
+		t.Fatal("NewBearerAuthenticator should reject self-signed issuer without the dev flag")
+	}
+}
+
 func TestBearerAuthenticatorRejectsMissingConfig(t *testing.T) {
 	if _, err := gatewayauth.NewBearerAuthenticator(context.Background(), gatewayauth.Config{
 		Audience: "shop-web",
@@ -115,12 +160,9 @@ func TestBearerAuthenticatorRejectsMissingConfig(t *testing.T) {
 	}
 }
 
-func newAuthenticator(t *testing.T, issuerURL, audience string) *gatewayauth.BearerAuthenticator {
+func newAuthenticator(t *testing.T, cfg gatewayauth.Config) *gatewayauth.BearerAuthenticator {
 	t.Helper()
-	authenticator, err := gatewayauth.NewBearerAuthenticator(context.Background(), gatewayauth.Config{
-		IssuerURL: issuerURL,
-		Audience:  audience,
-	}, slog.New(slog.NewTextHandler(&strings.Builder{}, nil)))
+	authenticator, err := gatewayauth.NewBearerAuthenticator(context.Background(), cfg, slog.New(slog.NewTextHandler(&strings.Builder{}, nil)))
 	if err != nil {
 		t.Fatalf("NewBearerAuthenticator: %v", err)
 	}
@@ -136,6 +178,16 @@ type testIssuer struct {
 }
 
 func newTestIssuer(t *testing.T) *testIssuer {
+	t.Helper()
+	return newTestIssuerWithServer(t, false)
+}
+
+func newTestTLSIssuer(t *testing.T) *testIssuer {
+	t.Helper()
+	return newTestIssuerWithServer(t, true)
+}
+
+func newTestIssuerWithServer(t *testing.T, useTLS bool) *testIssuer {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -155,7 +207,11 @@ func newTestIssuer(t *testing.T) *testIssuer {
 			"keys": []map[string]string{issuer.jwk()},
 		})
 	})
-	issuer.server = httptest.NewServer(mux)
+	if useTLS {
+		issuer.server = httptest.NewTLSServer(mux)
+	} else {
+		issuer.server = httptest.NewServer(mux)
+	}
 	issuer.URL = issuer.server.URL
 	t.Cleanup(issuer.server.Close)
 	return issuer

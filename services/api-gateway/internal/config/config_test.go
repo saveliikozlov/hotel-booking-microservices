@@ -29,6 +29,9 @@ func TestLoadDefaultsPort(t *testing.T) {
 	if cfg.OIDCAudience != "shop-web" {
 		t.Fatalf("OIDCAudience = %q", cfg.OIDCAudience)
 	}
+	if cfg.OIDCBackchannelInsecureSkipVerify {
+		t.Fatal("OIDCBackchannelInsecureSkipVerify = true, want false")
+	}
 }
 
 func TestLoadReadsEnv(t *testing.T) {
@@ -37,6 +40,7 @@ func TestLoadReadsEnv(t *testing.T) {
 	t.Setenv("BOOKING_SERVICE_URL", "http://booking.internal")
 	t.Setenv("OIDC_ISSUER_URL", "https://issuer.example/realms/team-04")
 	t.Setenv("OIDC_AUDIENCE", "api-client")
+	t.Setenv("OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY", "true")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -59,5 +63,16 @@ func TestLoadReadsEnv(t *testing.T) {
 	}
 	if cfg.OIDCAudience != "api-client" {
 		t.Fatalf("OIDCAudience = %q", cfg.OIDCAudience)
+	}
+	if !cfg.OIDCBackchannelInsecureSkipVerify {
+		t.Fatal("OIDCBackchannelInsecureSkipVerify = false, want true")
+	}
+}
+
+func TestLoadRejectsInvalidBoolEnv(t *testing.T) {
+	t.Setenv("OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY", "maybe")
+
+	if _, err := config.Load(); err == nil {
+		t.Fatal("Load should reject invalid OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY")
 	}
 }
