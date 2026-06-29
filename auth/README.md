@@ -13,8 +13,8 @@ The gateway currently accepts Bearer requests. A client sends:
 The gateway validates the token against Keycloak discovery and JWKS:
 
 - issuer: `https://keycloak.34.116.253.250.nip.io/realms/team-04`
-- audience: `shop-web`
-- signature, issuer, audience, and expiry must pass
+- client: `shop-web`, checked through `aud` or Keycloak's `azp` claim
+- signature, issuer, client identity, and expiry must pass
 
 The gateway then forwards the original `Authorization` header to the upstream service.
 

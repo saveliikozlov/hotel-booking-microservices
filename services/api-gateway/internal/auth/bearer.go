@@ -20,6 +20,7 @@ type Config struct {
 
 type BearerAuthenticator struct {
 	verifier *oidc.IDTokenVerifier
+	clientID string
 	logger   *slog.Logger
 }
 
@@ -43,7 +44,11 @@ func NewBearerAuthenticator(ctx context.Context, cfg Config, logger *slog.Logger
 		return nil, fmt.Errorf("discover OIDC provider: %w", err)
 	}
 	return &BearerAuthenticator{
-		verifier: provider.Verifier(&oidc.Config{ClientID: cfg.Audience}),
+		verifier: provider.Verifier(&oidc.Config{
+			ClientID:          cfg.Audience,
+			SkipClientIDCheck: true,
+		}),
+		clientID: cfg.Audience,
 		logger:   logger,
 	}, nil
 }
@@ -69,14 +74,43 @@ func (a *BearerAuthenticator) Middleware(next http.Handler) http.Handler {
 			httpjson.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid bearer token")
 			return
 		}
+		var claims tokenClientClaims
+		if err := idToken.Claims(&claims); err != nil {
+			a.logger.Warn("bearer token claims rejected", "path", r.URL.Path, "error", err)
+			httpjson.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid bearer token")
+			return
+		}
+		if !audienceMatches(idToken.Audience, a.clientID) && claims.AuthorizedParty != a.clientID {
+			a.logger.Warn("bearer token client rejected",
+				"path", r.URL.Path,
+				"audience", idToken.Audience,
+				"authorized_party", claims.AuthorizedParty,
+			)
+			httpjson.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid bearer token")
+			return
+		}
 
 		a.logger.Info("bearer request authenticated",
 			"path", r.URL.Path,
 			"subject", idToken.Subject,
 			"audience", idToken.Audience,
+			"authorized_party", claims.AuthorizedParty,
 		)
 		next.ServeHTTP(w, r)
 	})
+}
+
+type tokenClientClaims struct {
+	AuthorizedParty string `json:"azp"`
+}
+
+func audienceMatches(audiences []string, clientID string) bool {
+	for _, audience := range audiences {
+		if audience == clientID {
+			return true
+		}
+	}
+	return false
 }
 
 func bearerToken(header string) (string, bool) {

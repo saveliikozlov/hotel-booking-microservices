@@ -26,10 +26,11 @@ func TestBearerAuthenticatorAcceptsValidToken(t *testing.T) {
 		Audience:  "shop-web",
 	})
 	token := issuer.token(t, tokenClaims{
-		Issuer:   issuer.URL,
-		Subject:  "alice-sub",
-		Audience: "shop-web",
-		Expiry:   time.Now().Add(time.Hour).Unix(),
+		Issuer:          issuer.URL,
+		Subject:         "alice-sub",
+		Audience:        "account",
+		AuthorizedParty: "shop-web",
+		Expiry:          time.Now().Add(time.Hour).Unix(),
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/hotels", nil)
@@ -55,10 +56,11 @@ func TestBearerAuthenticatorRejectsInvalidRequests(t *testing.T) {
 		Audience:  "shop-web",
 	})
 	validClaims := tokenClaims{
-		Issuer:   issuer.URL,
-		Subject:  "alice-sub",
-		Audience: "shop-web",
-		Expiry:   time.Now().Add(time.Hour).Unix(),
+		Issuer:          issuer.URL,
+		Subject:         "alice-sub",
+		Audience:        "account",
+		AuthorizedParty: "shop-web",
+		Expiry:          time.Now().Add(time.Hour).Unix(),
 	}
 
 	tests := []struct {
@@ -69,22 +71,25 @@ func TestBearerAuthenticatorRejectsInvalidRequests(t *testing.T) {
 		{name: "malformed header", header: "Basic abc"},
 		{name: "empty bearer", header: "Bearer "},
 		{name: "wrong issuer", header: "Bearer " + issuer.token(t, tokenClaims{
-			Issuer:   issuer.URL + "/other",
-			Subject:  "alice-sub",
-			Audience: "shop-web",
-			Expiry:   time.Now().Add(time.Hour).Unix(),
+			Issuer:          issuer.URL + "/other",
+			Subject:         "alice-sub",
+			Audience:        "account",
+			AuthorizedParty: "shop-web",
+			Expiry:          time.Now().Add(time.Hour).Unix(),
 		})},
-		{name: "wrong audience", header: "Bearer " + issuer.token(t, tokenClaims{
-			Issuer:   issuer.URL,
-			Subject:  "alice-sub",
-			Audience: "admin-web",
-			Expiry:   time.Now().Add(time.Hour).Unix(),
+		{name: "wrong client", header: "Bearer " + issuer.token(t, tokenClaims{
+			Issuer:          issuer.URL,
+			Subject:         "alice-sub",
+			Audience:        "account",
+			AuthorizedParty: "admin-web",
+			Expiry:          time.Now().Add(time.Hour).Unix(),
 		})},
 		{name: "expired", header: "Bearer " + issuer.token(t, tokenClaims{
-			Issuer:   issuer.URL,
-			Subject:  "alice-sub",
-			Audience: "shop-web",
-			Expiry:   time.Now().Add(-time.Hour).Unix(),
+			Issuer:          issuer.URL,
+			Subject:         "alice-sub",
+			Audience:        "account",
+			AuthorizedParty: "shop-web",
+			Expiry:          time.Now().Add(-time.Hour).Unix(),
 		})},
 		{name: "bad signature", header: "Bearer " + issuer.tokenWithDifferentKey(t, validClaims)},
 	}
@@ -116,10 +121,11 @@ func TestBearerAuthenticatorSupportsSelfSignedBackchannelWhenConfigured(t *testi
 		BackchannelInsecureSkipVerify: true,
 	})
 	token := issuer.token(t, tokenClaims{
-		Issuer:   issuer.URL,
-		Subject:  "alice-sub",
-		Audience: "shop-web",
-		Expiry:   time.Now().Add(time.Hour).Unix(),
+		Issuer:          issuer.URL,
+		Subject:         "alice-sub",
+		Audience:        "account",
+		AuthorizedParty: "shop-web",
+		Expiry:          time.Now().Add(time.Hour).Unix(),
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/hotels", nil)
@@ -243,10 +249,11 @@ func (i *testIssuer) jwk() map[string]string {
 }
 
 type tokenClaims struct {
-	Issuer   string `json:"iss"`
-	Subject  string `json:"sub"`
-	Audience string `json:"aud"`
-	Expiry   int64  `json:"exp"`
+	Issuer          string `json:"iss"`
+	Subject         string `json:"sub"`
+	Audience        string `json:"aud"`
+	AuthorizedParty string `json:"azp,omitempty"`
+	Expiry          int64  `json:"exp"`
 }
 
 func signToken(t *testing.T, key *rsa.PrivateKey, keyID string, claims tokenClaims) string {
