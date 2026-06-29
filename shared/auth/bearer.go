@@ -90,13 +90,20 @@ func (a *BearerAuthenticator) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
+		principal, err := parsePrincipal(token)
+		if err != nil {
+			a.logger.Warn("bearer token principal rejected", "path", r.URL.Path, "error", err)
+			httpjson.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid bearer token")
+			return
+		}
+
 		a.logger.Info("bearer request authenticated",
 			"path", r.URL.Path,
 			"subject", idToken.Subject,
 			"audience", idToken.Audience,
 			"authorized_party", claims.AuthorizedParty,
 		)
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), principal)))
 	})
 }
 

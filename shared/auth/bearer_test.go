@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/auth"
+	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/auth"
 )
 
 func TestBearerAuthenticatorAcceptsValidToken(t *testing.T) {
@@ -166,6 +166,43 @@ func TestBearerAuthenticatorRejectsMissingConfig(t *testing.T) {
 	}
 }
 
+func TestBearerAuthenticatorPopulatesPrincipal(t *testing.T) {
+	issuer := newTestIssuer(t)
+	authenticator := newAuthenticator(t, gatewayauth.Config{IssuerURL: issuer.URL, Audience: "shop-web"})
+	token := issuer.token(t, tokenClaims{
+		Issuer:          issuer.URL,
+		Subject:         "alice-sub",
+		Audience:        "account",
+		AuthorizedParty: "shop-web",
+		RealmAccess:     &realmAccessClaim{Roles: []string{"offline_access", "customer"}},
+		Expiry:          time.Now().Add(time.Hour).Unix(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/hotels", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	var principal gatewayauth.Principal
+	var ok bool
+	authenticator.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, ok = gatewayauth.PrincipalFromContext(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if !ok {
+		t.Fatal("no principal in context")
+	}
+	if principal.Subject != "alice-sub" {
+		t.Fatalf("Subject = %q", principal.Subject)
+	}
+	if !principal.HasRole("customer") {
+		t.Fatalf("Roles = %v, want customer", principal.Roles)
+	}
+}
+
 func newAuthenticator(t *testing.T, cfg gatewayauth.Config) *gatewayauth.BearerAuthenticator {
 	t.Helper()
 	authenticator, err := gatewayauth.NewBearerAuthenticator(context.Background(), cfg, slog.New(slog.NewTextHandler(&strings.Builder{}, nil)))
@@ -249,11 +286,16 @@ func (i *testIssuer) jwk() map[string]string {
 }
 
 type tokenClaims struct {
-	Issuer          string `json:"iss"`
-	Subject         string `json:"sub"`
-	Audience        string `json:"aud"`
-	AuthorizedParty string `json:"azp,omitempty"`
-	Expiry          int64  `json:"exp"`
+	Issuer          string            `json:"iss"`
+	Subject         string            `json:"sub"`
+	Audience        string            `json:"aud"`
+	AuthorizedParty string            `json:"azp,omitempty"`
+	RealmAccess     *realmAccessClaim `json:"realm_access,omitempty"`
+	Expiry          int64             `json:"exp"`
+}
+
+type realmAccessClaim struct {
+	Roles []string `json:"roles"`
 }
 
 func signToken(t *testing.T, key *rsa.PrivateKey, keyID string, claims tokenClaims) string {

@@ -10,9 +10,9 @@ import (
 	"syscall"
 	"time"
 
-	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/auth"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/config"
 	gatewayproxy "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/proxy"
+	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/auth"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/go-chi/chi/v5"
 )
@@ -62,7 +62,7 @@ func main() {
 	gatewayproxy.RegisterRoutes(router, gatewayproxy.Targets{
 		HotelServiceURL:   cfg.HotelServiceURL,
 		BookingServiceURL: cfg.BookingServiceURL,
-	}, gatewayauth.RequireUser(bearer, browser))
+	}, gatewayauth.RequireUser(bearer, browser), gatewayauth.RequireRole("customer"))
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),

@@ -58,6 +58,22 @@ Routes proxied behind the user-plane auth:
   alice/bob; the session cookie is set automatically and no token is exposed to
   the page.
 
+## Authorization (RBAC)
+
+The reusable auth setup lives in the shared Go package `shared/auth`, consumed by both the ApiGateway and (Step 2B) the AdminGateway — no copy-pasted auth code.
+
+Roles come from Keycloak's nested `realm_access.roles` claim. The gateway maps them into a request `Principal` for **both** authentication modes:
+
+- Bearer requests: roles read from the validated access token.
+- Cookie/OIDC sessions: roles read from the server-side access token.
+
+Coarse, domain-blind policies are applied as two independent middleware layers:
+
+- User plane (ApiGateway): `RequireUser` (authenticated, Bearer or cookie) + `RequireRole("customer")`.
+- Admin plane (AdminGateway, Step 2B): `RequireUser` + `RequireRole("admin")`.
+
+A request with no valid auth gets 401 (Bearer) or an OIDC challenge (browser); a valid token lacking the required role gets 403. These gateway checks are coarse only; each service still enforces its own authorization (Step 3).
+
 ## Dev Cluster TLS
 
 The current Keycloak ingress serves the Kubernetes fake self-signed certificate. The gateway therefore sets:
@@ -76,4 +92,4 @@ Other dev-only shortcuts and their production alternatives:
 
 ## Planned Work
 
-Gateway role checks (user-plane `customer`, admin-plane `admin`), the shared `shared/auth` extraction, the AdminGateway, and service-side authorization (BookingService ownership, AnalyticsService role check) remain pending.
+The AdminGateway and its admin-plane `admin` role check (Step 2B), and service-side authorization — BookingService ownership and AnalyticsService role re-check (Step 3) — remain pending.

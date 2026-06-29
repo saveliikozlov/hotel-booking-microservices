@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
+	"encoding/json"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -14,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/auth"
+	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/auth"
 )
 
 func TestBrowserChallengeRedirectsToAuthorize(t *testing.T) {
@@ -175,7 +176,48 @@ func TestCookieMiddlewareChallengesWhenSessionExpired(t *testing.T) {
 	}
 }
 
+func TestCookieMiddlewarePopulatesPrincipal(t *testing.T) {
+	ls := newLoginServer(t)
+	store := gatewayauth.NewInMemorySessionStore()
+	accessToken := accessTokenWithRoles(t, "alice-sub", []string{"customer"})
+	id, _ := store.Create(gatewayauth.Session{AccessToken: accessToken, AccessExpiry: time.Now().Add(time.Hour)})
+	a := newBrowserAuthenticator(t, ls, store)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/hotels", nil)
+	req.AddCookie(&http.Cookie{Name: "gw_session", Value: id})
+
+	var principal gatewayauth.Principal
+	var ok bool
+	a.CookieMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, ok = gatewayauth.PrincipalFromContext(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if !ok {
+		t.Fatal("no principal in context for the cookie session")
+	}
+	if principal.Subject != "alice-sub" || !principal.HasRole("customer") {
+		t.Fatalf("principal = %+v", principal)
+	}
+}
+
 // --- helpers ---
+
+func accessTokenWithRoles(t *testing.T, sub string, roles []string) string {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{
+		"sub":          sub,
+		"realm_access": map[string]any{"roles": roles},
+	})
+	if err != nil {
+		t.Fatalf("marshal access token payload: %v", err)
+	}
+	return "header." + base64.RawURLEncoding.EncodeToString(payload) + ".signature"
+}
 
 func startLogin(t *testing.T, a *gatewayauth.BrowserAuthenticator, returnTo string) string {
 	t.Helper()

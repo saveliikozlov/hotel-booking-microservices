@@ -181,8 +181,12 @@ func (a *BrowserAuthenticator) CookieMiddleware(next http.Handler) http.Handler 
 			return
 		}
 		r.Header.Set("Authorization", "Bearer "+session.AccessToken)
+		ctx := r.Context()
+		if principal, err := parsePrincipal(session.AccessToken); err == nil {
+			ctx = WithPrincipal(ctx, principal)
+		}
 		a.logger.Info("cookie request forwarded with bearer token", "path", r.URL.Path, "subject", session.Subject)
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
