@@ -6,12 +6,16 @@ import (
 )
 
 type Config struct {
-	Port string
+	Port              string
+	HotelServiceURL   string
+	BookingServiceURL string
 }
 
 func Load() (Config, error) {
 	return Config{
-		Port: getenv("PORT", "8080"),
+		Port:              getenv("PORT", "8080"),
+		HotelServiceURL:   getenv("HOTEL_SERVICE_URL", "http://hotel-service.team-04.svc.cluster.local"),
+		BookingServiceURL: getenv("BOOKING_SERVICE_URL", "http://booking-service.team-04.svc.cluster.local"),
 	}, nil
 }
 

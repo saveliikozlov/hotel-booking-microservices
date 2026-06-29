@@ -17,10 +17,18 @@ func TestLoadDefaultsPort(t *testing.T) {
 	if cfg.Addr() != ":8080" {
 		t.Fatalf("Addr = %q, want :8080", cfg.Addr())
 	}
+	if cfg.HotelServiceURL != "http://hotel-service.team-04.svc.cluster.local" {
+		t.Fatalf("HotelServiceURL = %q", cfg.HotelServiceURL)
+	}
+	if cfg.BookingServiceURL != "http://booking-service.team-04.svc.cluster.local" {
+		t.Fatalf("BookingServiceURL = %q", cfg.BookingServiceURL)
+	}
 }
 
-func TestLoadReadsPortFromEnv(t *testing.T) {
+func TestLoadReadsEnv(t *testing.T) {
 	t.Setenv("PORT", "9000")
+	t.Setenv("HOTEL_SERVICE_URL", "http://hotel.internal")
+	t.Setenv("BOOKING_SERVICE_URL", "http://booking.internal")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -31,5 +39,11 @@ func TestLoadReadsPortFromEnv(t *testing.T) {
 	}
 	if cfg.Addr() != ":9000" {
 		t.Fatalf("Addr = %q, want :9000", cfg.Addr())
+	}
+	if cfg.HotelServiceURL != "http://hotel.internal" {
+		t.Fatalf("HotelServiceURL = %q", cfg.HotelServiceURL)
+	}
+	if cfg.BookingServiceURL != "http://booking.internal" {
+		t.Fatalf("BookingServiceURL = %q", cfg.BookingServiceURL)
 	}
 }
