@@ -5,6 +5,7 @@ on:
     paths:
       - 'migrations/**'
       - 'services/analytics/**'
+      - 'services/api-gateway/**'
       - 'services/booking/**'
       - 'services/guest/**'
       - 'services/hotel/**'
@@ -25,6 +26,7 @@ on:
     paths:
       - 'migrations/**'
       - 'services/analytics/**'
+      - 'services/api-gateway/**'
       - 'services/booking/**'
       - 'services/guest/**'
       - 'services/hotel/**'
@@ -54,6 +56,7 @@ jobs:
       pull-requests: read
     outputs:
       analytics: ${{ steps.filter.outputs.analytics }}
+      api_gateway: ${{ steps.filter.outputs.api_gateway }}
       booking: ${{ steps.filter.outputs.booking }}
       guest: ${{ steps.filter.outputs.guest }}
       hotel: ${{ steps.filter.outputs.hotel }}
@@ -71,6 +74,15 @@ jobs:
           filters: |
             analytics:
               - 'services/analytics/**'
+              - 'shared/**'
+              - 'helm/service/**'
+              - 'go.mod'
+              - 'go.sum'
+              - '.github/workflows/deploy.yml'
+              - '.github/workflows/reusable-build-service.yml'
+              - '.github/workflows/reusable-deploy-service.yml'
+            api_gateway:
+              - 'services/api-gateway/**'
               - 'shared/**'
               - 'helm/service/**'
               - 'go.mod'
@@ -140,6 +152,16 @@ jobs:
       dockerfile: services/analytics/Dockerfile
     secrets: inherit
 
+  build-api-gateway:
+    name: Build ApiGateway
+    needs: [changes, ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.api_gateway == 'true'
+    uses: ./.github/workflows/reusable-build-service.yml
+    with:
+      service: api-gateway
+      dockerfile: services/api-gateway/Dockerfile
+    secrets: inherit
+
   build-booking:
     name: Build BookingService
     needs: [changes, ci]
@@ -199,6 +221,18 @@ jobs:
       service: analytics-service
       values-file: services/analytics/helm-values.yaml
       image: ${{ needs.build-analytics.outputs.image }}
+      image-tag: ${{ github.sha }}
+    secrets: inherit
+
+  deploy-api-gateway:
+    name: Deploy ApiGateway
+    needs: [changes, build-api-gateway]
+    if: always() && needs.changes.outputs.api_gateway == 'true' && needs.build-api-gateway.result == 'success'
+    uses: ./.github/workflows/reusable-deploy-service.yml
+    with:
+      service: api-gateway
+      values-file: services/api-gateway/helm-values.yaml
+      image: ${{ needs.build-api-gateway.outputs.image }}
       image-tag: ${{ github.sha }}
     secrets: inherit
 

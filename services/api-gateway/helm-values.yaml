@@ -1,0 +1,29 @@
+replicaCount: 1
+
+image:
+  pullPolicy: Always
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+ingress:
+  enabled: true
+  host: team-04.api.34.116.253.250.nip.io
+  ingressClassName: nginx
+
+migrations:
+  enabled: false
+
+env:
+  - name: PORT
+    value: "8080"
+  - name: HOTEL_SERVICE_URL
+    value: "http://hotel-service.team-04.svc.cluster.local"
+  - name: BOOKING_SERVICE_URL
+    value: "http://booking-service.team-04.svc.cluster.local"
+  - name: OIDC_ISSUER_URL
+    value: "https://keycloak.34.116.253.250.nip.io/realms/team-04"
+  - name: OIDC_AUDIENCE
+    value: "shop-web"
