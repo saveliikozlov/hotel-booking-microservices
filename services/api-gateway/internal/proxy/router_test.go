@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	gatewayproxy "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/proxy"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -74,6 +75,33 @@ func TestRegisterRoutesReturnsNotFoundForUnknownRoute(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+}
+
+func TestRegisterRoutesLeavesHealthRoutesPublic(t *testing.T) {
+	hotel := upstreamServer(t, "hotel")
+	booking := upstreamServer(t, "booking")
+
+	router := chi.NewRouter()
+	health.RegisterLiveness(router)
+	gatewayproxy.RegisterRoutes(router, gatewayproxy.Targets{
+		HotelServiceURL:   hotel.URL,
+		BookingServiceURL: booking.URL,
+	}, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "auth middleware ran", http.StatusTeapot)
+		})
+	})
+
+	for _, path := range []string{"/healthz", "/readyz"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+
+		router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200; body = %s", path, rec.Code, rec.Body.String())
+		}
 	}
 }
 

@@ -1,0 +1,75 @@
+package auth
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/httpjson"
+	"github.com/coreos/go-oidc/v3/oidc"
+)
+
+type Config struct {
+	IssuerURL string
+	Audience  string
+}
+
+type BearerAuthenticator struct {
+	verifier *oidc.IDTokenVerifier
+	logger   *slog.Logger
+}
+
+func NewBearerAuthenticator(ctx context.Context, cfg Config, logger *slog.Logger) (*BearerAuthenticator, error) {
+	if strings.TrimSpace(cfg.IssuerURL) == "" {
+		return nil, fmt.Errorf("OIDC issuer URL is required")
+	}
+	if strings.TrimSpace(cfg.Audience) == "" {
+		return nil, fmt.Errorf("OIDC audience is required")
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	provider, err := oidc.NewProvider(ctx, cfg.IssuerURL)
+	if err != nil {
+		return nil, fmt.Errorf("discover OIDC provider: %w", err)
+	}
+	return &BearerAuthenticator{
+		verifier: provider.Verifier(&oidc.Config{ClientID: cfg.Audience}),
+		logger:   logger,
+	}, nil
+}
+
+func (a *BearerAuthenticator) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, ok := bearerToken(r.Header.Get("Authorization"))
+		if !ok {
+			httpjson.WriteError(w, http.StatusUnauthorized, "unauthorized", "bearer token is required")
+			return
+		}
+
+		idToken, err := a.verifier.Verify(r.Context(), token)
+		if err != nil {
+			a.logger.Warn("bearer token rejected", "path", r.URL.Path, "error", err)
+			httpjson.WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid bearer token")
+			return
+		}
+
+		a.logger.Info("bearer request authenticated",
+			"path", r.URL.Path,
+			"subject", idToken.Subject,
+			"audience", idToken.Audience,
+		)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func bearerToken(header string) (string, bool) {
+	scheme, token, ok := strings.Cut(strings.TrimSpace(header), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(token) == "" {
+		return "", false
+	}
+	return strings.TrimSpace(token), true
+}

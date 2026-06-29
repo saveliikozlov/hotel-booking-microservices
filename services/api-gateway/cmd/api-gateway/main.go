@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/auth"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/config"
 	gatewayproxy "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/proxy"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
@@ -29,12 +30,21 @@ func main() {
 		os.Exit(1)
 	}
 
+	authenticator, err := gatewayauth.NewBearerAuthenticator(ctx, gatewayauth.Config{
+		IssuerURL: cfg.OIDCIssuerURL,
+		Audience:  cfg.OIDCAudience,
+	}, logger)
+	if err != nil {
+		logger.Error("auth setup error", "error", err)
+		os.Exit(1)
+	}
+
 	router := chi.NewRouter()
 	health.RegisterLiveness(router)
 	gatewayproxy.RegisterRoutes(router, gatewayproxy.Targets{
 		HotelServiceURL:   cfg.HotelServiceURL,
 		BookingServiceURL: cfg.BookingServiceURL,
-	})
+	}, authenticator.Middleware)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),
