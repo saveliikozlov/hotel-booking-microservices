@@ -30,7 +30,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	authenticator, err := gatewayauth.NewBearerAuthenticator(ctx, gatewayauth.Config{
+	bearer, err := gatewayauth.NewBearerAuthenticator(ctx, gatewayauth.Config{
 		IssuerURL:                     cfg.OIDCIssuerURL,
 		Audience:                      cfg.OIDCAudience,
 		BackchannelInsecureSkipVerify: cfg.OIDCBackchannelInsecureSkipVerify,
@@ -40,12 +40,29 @@ func main() {
 		os.Exit(1)
 	}
 
+	browser, err := gatewayauth.NewBrowserAuthenticator(ctx, gatewayauth.BrowserConfig{
+		IssuerURL:                     cfg.OIDCIssuerURL,
+		ClientID:                      cfg.OIDCClientID,
+		ClientSecret:                  cfg.OIDCClientSecret,
+		RedirectURL:                   cfg.RedirectURL(),
+		BackchannelInsecureSkipVerify: cfg.OIDCBackchannelInsecureSkipVerify,
+	}, gatewayauth.NewInMemorySessionStore(), logger)
+	if err != nil {
+		logger.Error("browser auth setup error", "error", err)
+		os.Exit(1)
+	}
+
 	router := chi.NewRouter()
 	health.RegisterLiveness(router)
+	router.Get("/login", func(w http.ResponseWriter, r *http.Request) {
+		browser.Challenge(w, r, "/")
+	})
+	router.Get("/signin-oidc", browser.Callback)
+	router.Get("/logout", browser.Logout)
 	gatewayproxy.RegisterRoutes(router, gatewayproxy.Targets{
 		HotelServiceURL:   cfg.HotelServiceURL,
 		BookingServiceURL: cfg.BookingServiceURL,
-	}, authenticator.Middleware)
+	}, gatewayauth.RequireUser(bearer, browser))
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),

@@ -27,5 +27,14 @@ env:
     value: "https://keycloak.34.116.253.250.nip.io/realms/team-04"
   - name: OIDC_AUDIENCE
     value: "shop-web"
+  - name: OIDC_CLIENT_ID
+    value: "shop-web"
+  - name: GATEWAY_BASE_URL
+    value: "https://team-04.api.34.116.253.250.nip.io"
   - name: OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY
     value: "true"
+
+envFromSecrets:
+  - name: OIDC_CLIENT_SECRET
+    secretName: gateway-oidc-secret
+    secretKey: Oidc__ClientSecret
