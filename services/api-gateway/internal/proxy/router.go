@@ -25,8 +25,8 @@ func RegisterRoutes(r chi.Router, targets Targets, middlewares ...func(http.Hand
 
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
-		for _, middleware := range middlewares {
-			r.Use(middleware)
+		for _, applyMiddleware := range middlewares {
+			r.Use(applyMiddleware)
 		}
 
 		registerPrefix(r, "/api/hotels", hotelProxy)
