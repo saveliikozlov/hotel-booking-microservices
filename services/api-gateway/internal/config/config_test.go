@@ -76,3 +76,42 @@ func TestLoadRejectsInvalidBoolEnv(t *testing.T) {
 		t.Fatal("Load should reject invalid OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY")
 	}
 }
+
+func TestLoadDefaultsOIDCClient(t *testing.T) {
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.OIDCClientID != "shop-web" {
+		t.Fatalf("OIDCClientID = %q, want shop-web", cfg.OIDCClientID)
+	}
+	if cfg.OIDCClientSecret != "" {
+		t.Fatalf("OIDCClientSecret = %q, want empty default", cfg.OIDCClientSecret)
+	}
+	if cfg.GatewayBaseURL != "https://team-04.api.34.116.253.250.nip.io" {
+		t.Fatalf("GatewayBaseURL = %q", cfg.GatewayBaseURL)
+	}
+	if cfg.RedirectURL() != "https://team-04.api.34.116.253.250.nip.io/signin-oidc" {
+		t.Fatalf("RedirectURL = %q", cfg.RedirectURL())
+	}
+}
+
+func TestLoadReadsOIDCClientEnv(t *testing.T) {
+	t.Setenv("OIDC_CLIENT_ID", "shop-admin")
+	t.Setenv("OIDC_CLIENT_SECRET", "s3cr3t")
+	t.Setenv("GATEWAY_BASE_URL", "https://gw.example/")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.OIDCClientID != "shop-admin" {
+		t.Fatalf("OIDCClientID = %q", cfg.OIDCClientID)
+	}
+	if cfg.OIDCClientSecret != "s3cr3t" {
+		t.Fatalf("OIDCClientSecret = %q", cfg.OIDCClientSecret)
+	}
+	if cfg.RedirectURL() != "https://gw.example/signin-oidc" {
+		t.Fatalf("RedirectURL = %q, want trailing slash trimmed", cfg.RedirectURL())
+	}
+}
