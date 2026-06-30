@@ -24,7 +24,7 @@ func TestRepositoryCreatePendingSagaWritesSagaAndValidateGuestsOutbox(t *testing
 	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
 	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 
-	created, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-06-01"), mustDate(t, "2099-06-03"), 20000, []uuid.UUID{guestID}, false, now)
+	created, err := repo.CreatePendingSaga(ctx, "owner-sub", roomID, mustDate(t, "2099-06-01"), mustDate(t, "2099-06-03"), 20000, []uuid.UUID{guestID}, false, now)
 	if err != nil {
 		t.Fatalf("CreatePendingSaga: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestRepositoryAdvanceDrivesSagaToCompleted(t *testing.T) {
 	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
 	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 
-	created, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-06-10"), mustDate(t, "2099-06-12"), 20000, []uuid.UUID{guestID}, false, now)
+	created, err := repo.CreatePendingSaga(ctx, "owner-sub", roomID, mustDate(t, "2099-06-10"), mustDate(t, "2099-06-12"), 20000, []uuid.UUID{guestID}, false, now)
 	if err != nil {
 		t.Fatalf("CreatePendingSaga: %v", err)
 	}
@@ -166,6 +166,7 @@ func TestRepositoryAdvanceIsIdempotentOnRedelivery(t *testing.T) {
 
 	created, err := repo.CreatePendingSaga(
 		ctx,
+		"owner-sub",
 		uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2"),
 		mustDate(t, "2099-06-20"),
 		mustDate(t, "2099-06-22"),
@@ -232,7 +233,7 @@ func TestRepositoryAdvancePersistsCancellationReason(t *testing.T) {
 	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
 	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
 	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
-	created, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-11-01"), mustDate(t, "2099-11-03"), 20000, []uuid.UUID{guestID}, false, now)
+	created, err := repo.CreatePendingSaga(ctx, "owner-sub", roomID, mustDate(t, "2099-11-01"), mustDate(t, "2099-11-03"), 20000, []uuid.UUID{guestID}, false, now)
 	if err != nil {
 		t.Fatalf("CreatePendingSaga: %v", err)
 	}
@@ -274,6 +275,7 @@ func TestForcedConfirmationFailureAtomicallyStartsCompensation(t *testing.T) {
 
 	created, err := repo.CreatePendingSaga(
 		ctx,
+		"owner-sub",
 		uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2"),
 		mustDate(t, "2099-12-10"),
 		mustDate(t, "2099-12-12"),

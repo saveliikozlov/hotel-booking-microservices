@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/auth"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/clock"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/correlation"
@@ -21,14 +22,17 @@ var (
 	ErrNotFound               = errors.New("not found")
 	ErrConflict               = errors.New("booking conflict")
 	ErrReferenced             = errors.New("record is referenced")
+	ErrForbidden              = errors.New("forbidden")
+	ErrUnauthenticated        = errors.New("authentication is required")
 )
 
 type Store interface {
 	List(ctx context.Context, page pagination.Page) ([]Booking, error)
+	ListByOwner(ctx context.Context, ownerSubject string, page pagination.Page) ([]Booking, error)
 	Get(ctx context.Context, id uuid.UUID) (Booking, error)
 	GetWithSaga(ctx context.Context, id uuid.UUID) (Booking, *SagaView, error)
 	HasActiveOverlap(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time) (bool, error)
-	CreatePendingSaga(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, forceConfirmationFailure bool, now time.Time) (Booking, error)
+	CreatePendingSaga(ctx context.Context, ownerSubject string, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, forceConfirmationFailure bool, now time.Time) (Booking, error)
 	Cancel(ctx context.Context, id uuid.UUID, now time.Time) (Booking, error)
 	Complete(ctx context.Context, id uuid.UUID) (Booking, error)
 	Delete(ctx context.Context, id uuid.UUID) error
@@ -54,18 +58,48 @@ func NewService(repo Store, sagas SagaRepository, roomReader RoomReader, clk clo
 }
 
 func (s *Service) List(ctx context.Context, page pagination.Page) ([]Booking, error) {
-	return s.repo.List(ctx, page)
+	ownerSubject, err := callerSubject(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListByOwner(ctx, ownerSubject, page)
 }
 
 func (s *Service) Get(ctx context.Context, id uuid.UUID) (Booking, error) {
-	return s.repo.Get(ctx, id)
+	ownerSubject, err := callerSubject(ctx)
+	if err != nil {
+		return Booking{}, err
+	}
+	booking, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return Booking{}, err
+	}
+	if booking.OwnerSubject != ownerSubject {
+		return Booking{}, ErrForbidden
+	}
+	return booking, nil
 }
 
 func (s *Service) GetView(ctx context.Context, id uuid.UUID) (Booking, *SagaView, error) {
-	return s.repo.GetWithSaga(ctx, id)
+	ownerSubject, err := callerSubject(ctx)
+	if err != nil {
+		return Booking{}, nil, err
+	}
+	booking, saga, err := s.repo.GetWithSaga(ctx, id)
+	if err != nil {
+		return Booking{}, nil, err
+	}
+	if booking.OwnerSubject != ownerSubject {
+		return Booking{}, nil, ErrForbidden
+	}
+	return booking, saga, nil
 }
 
 func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, error) {
+	ownerSubject, err := callerSubject(ctx)
+	if err != nil {
+		return Booking{}, err
+	}
 	now := s.clock()
 	checkIn, checkOut, msg := ValidateCreateInput(args, now)
 	if msg != "" {
@@ -84,7 +118,7 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 		return Booking{}, ErrGuestCapacityExceeded
 	}
 	total := TotalPriceCents(room.PricePerNightCents, daterange.Nights(checkIn, checkOut))
-	booking, err := s.repo.CreatePendingSaga(ctx, args.RoomID, checkIn, checkOut, total, args.GuestIDs, args.ForceConfirmationFailure, now)
+	booking, err := s.repo.CreatePendingSaga(ctx, ownerSubject, args.RoomID, checkIn, checkOut, total, args.GuestIDs, args.ForceConfirmationFailure, now)
 	if err != nil {
 		correlation.Logger(ctx).ErrorContext(ctx, "create booking failed", "room_id", args.RoomID.String(), "error", err)
 		return Booking{}, err
@@ -126,6 +160,9 @@ func (s *Service) Availability(ctx context.Context, args CheckAvailabilityArgs) 
 }
 
 func (s *Service) Cancel(ctx context.Context, id uuid.UUID) (Booking, error) {
+	if err := s.ensureOwner(ctx, id); err != nil {
+		return Booking{}, err
+	}
 	booking, err := s.repo.Cancel(ctx, id, s.clock())
 	if err != nil {
 		return Booking{}, err
@@ -135,6 +172,9 @@ func (s *Service) Cancel(ctx context.Context, id uuid.UUID) (Booking, error) {
 }
 
 func (s *Service) Complete(ctx context.Context, id uuid.UUID) (Booking, error) {
+	if err := s.ensureOwner(ctx, id); err != nil {
+		return Booking{}, err
+	}
 	booking, err := s.repo.Complete(ctx, id)
 	if err != nil {
 		return Booking{}, err
@@ -144,7 +184,33 @@ func (s *Service) Complete(ctx context.Context, id uuid.UUID) (Booking, error) {
 }
 
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
+	if err := s.ensureOwner(ctx, id); err != nil {
+		return err
+	}
 	return s.repo.Delete(ctx, id)
+}
+
+func (s *Service) ensureOwner(ctx context.Context, id uuid.UUID) error {
+	ownerSubject, err := callerSubject(ctx)
+	if err != nil {
+		return err
+	}
+	booking, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if booking.OwnerSubject != ownerSubject {
+		return ErrForbidden
+	}
+	return nil
+}
+
+func callerSubject(ctx context.Context) (string, error) {
+	principal, ok := gatewayauth.PrincipalFromContext(ctx)
+	if !ok || principal.Subject == "" {
+		return "", ErrUnauthenticated
+	}
+	return principal.Subject, nil
 }
 
 func (s *Service) OnGuestsValidated(ctx context.Context, messageID uuid.UUID, ev contract.GuestsValidated) error {

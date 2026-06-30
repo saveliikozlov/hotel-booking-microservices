@@ -26,19 +26,28 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 }
 
 func (r *Repository) List(ctx context.Context, page pagination.Page) ([]app.Booking, error) {
+	return r.list(ctx, "", page)
+}
+
+func (r *Repository) ListByOwner(ctx context.Context, ownerSubject string, page pagination.Page) ([]app.Booking, error) {
+	return r.list(ctx, ownerSubject, page)
+}
+
+func (r *Repository) list(ctx context.Context, ownerSubject string, page pagination.Page) ([]app.Booking, error) {
 	// Paginate on distinct bookings first, then join guests, so LIMIT applies
 	// to booking rows — not to the cartesian product with booking_guests.
 	rows, err := r.db.Query(ctx, `
 		with page as (
-			select id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at
+			select id, owner_subject, room_id, check_in_date, check_out_date, status, total_price_cents, created_at
 			from bookings
+			where ($3 = '' or owner_subject = $3)
 			order by created_at desc, id
 			limit $1 offset $2
 		)
-		select p.id, p.room_id, p.check_in_date, p.check_out_date, p.status, p.total_price_cents, p.created_at, bg.guest_id
+		select p.id, p.owner_subject, p.room_id, p.check_in_date, p.check_out_date, p.status, p.total_price_cents, p.created_at, bg.guest_id
 		from page p
 		left join booking_guests bg on bg.booking_id = p.id
-		order by p.created_at desc, p.id, bg.guest_id`, page.Limit, page.Offset)
+		order by p.created_at desc, p.id, bg.guest_id`, page.Limit, page.Offset, ownerSubject)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +59,7 @@ func (r *Repository) List(ctx context.Context, page pagination.Page) ([]app.Book
 	for rows.Next() {
 		var b app.StoredBooking
 		var guestID *uuid.UUID
-		if err := rows.Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt, &guestID); err != nil {
+		if err := rows.Scan(&b.ID, &b.OwnerSubject, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt, &guestID); err != nil {
 			return nil, err
 		}
 		if _, seen := stored[b.ID]; !seen {
@@ -120,8 +129,8 @@ func (r *Repository) Cancel(ctx context.Context, id uuid.UUID, _ time.Time) (app
 		update bookings
 		set status='Cancelled'
 		where id=$1 and status in ('Pending', 'Confirmed')
-		returning id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at`, id).
-		Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt)
+		returning id, owner_subject, room_id, check_in_date, check_out_date, status, total_price_cents, created_at`, id).
+		Scan(&b.ID, &b.OwnerSubject, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, getErr := r.getStored(ctx, id); getErr != nil {
 			return app.Booking{}, getErr
@@ -144,8 +153,8 @@ func (r *Repository) Complete(ctx context.Context, id uuid.UUID) (app.Booking, e
 		update bookings
 		set status='Completed'
 		where id=$1 and status='Confirmed'
-		returning id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at`, id).
-		Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt)
+		returning id, owner_subject, room_id, check_in_date, check_out_date, status, total_price_cents, created_at`, id).
+		Scan(&b.ID, &b.OwnerSubject, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, getErr := r.getStored(ctx, id); getErr != nil {
 			return app.Booking{}, getErr
@@ -178,7 +187,7 @@ func (r *Repository) Delete(ctx context.Context, id uuid.UUID) error {
 
 func (r *Repository) getStored(ctx context.Context, id uuid.UUID) (app.StoredBooking, error) {
 	var b app.StoredBooking
-	row := r.db.QueryRow(ctx, `select id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at from bookings where id=$1`, id)
+	row := r.db.QueryRow(ctx, `select id, owner_subject, room_id, check_in_date, check_out_date, status, total_price_cents, created_at from bookings where id=$1`, id)
 	if err := scanBooking(row, &b); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return app.StoredBooking{}, app.ErrNotFound
@@ -210,7 +219,7 @@ type bookingScanner interface {
 }
 
 func scanBooking(row bookingScanner, b *app.StoredBooking) error {
-	return row.Scan(&b.ID, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt)
+	return row.Scan(&b.ID, &b.OwnerSubject, &b.RoomID, &b.CheckInDate, &b.CheckOutDate, &b.Status, &b.TotalPriceCents, &b.CreatedAt)
 }
 
 func isFKViolation(err error) bool {
