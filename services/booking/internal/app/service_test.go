@@ -377,8 +377,11 @@ func (f *fakeSagaRepo) Advance(_ context.Context, messageID uuid.UUID, messageTy
 	f.messageType = messageType
 	f.advancedID = bookingID
 	step, _, err := decide(f.saga, f.booking)
+	if err != nil {
+		return SagaAdvanceResult{Advanced: false, PreviousState: f.saga.State, NextState: f.saga.State}, err
+	}
 	f.lastStep = step
-	return SagaAdvanceResult{Advanced: err == nil, PreviousState: f.saga.State, NextState: step.NextState, Step: step}, err
+	return SagaAdvanceResult{Advanced: true, PreviousState: f.saga.State, NextState: step.NextState, Step: step}, nil
 }
 
 type fakeHotelClient struct {
