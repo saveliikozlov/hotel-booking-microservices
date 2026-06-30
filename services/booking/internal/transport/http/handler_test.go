@@ -12,8 +12,10 @@ import (
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/clock"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/httpjson"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
@@ -32,6 +34,38 @@ func TestBookingUnknownRouteReturnsJSONNotFound(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"code":"not_found"`) {
 		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+func TestRegisterAuthenticatedRoutesRequiresAuthForBookingAPI(t *testing.T) {
+	router := chi.NewRouter()
+	RegisterAuthenticatedRoutes(router, NewHandler(&fakeService{}), requireTestBearer)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/bookings", nil)
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	}
+	if !strings.Contains(rec.Body.String(), `"code":"unauthorized"`) {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+func TestRegisterAuthenticatedRoutesAllowsAuthenticatedBookingAPI(t *testing.T) {
+	router := chi.NewRouter()
+	RegisterAuthenticatedRoutes(router, NewHandler(&fakeService{}), requireTestBearer)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/bookings", nil)
+	req.Header.Set("Authorization", "Bearer test-token")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 	}
 }
 
@@ -193,4 +227,14 @@ type fakeSagaRepo struct{}
 
 func (f *fakeSagaRepo) Advance(context.Context, uuid.UUID, string, uuid.UUID, func(app.Saga, app.Booking) (app.SagaStep, bool, error)) (app.SagaAdvanceResult, error) {
 	return app.SagaAdvanceResult{}, nil
+}
+
+func requireTestBearer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			httpjson.WriteError(w, http.StatusUnauthorized, "unauthorized", "bearer token is required")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

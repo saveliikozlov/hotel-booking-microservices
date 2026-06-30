@@ -1,6 +1,8 @@
 package httptransport
 
 import (
+	"net/http"
+
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/httpjson"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -28,4 +30,11 @@ func NewRouter(service Service) chi.Router {
 	r := chi.NewRouter()
 	RegisterRoutes(r, NewHandler(service))
 	return r
+}
+
+func RegisterAuthenticatedRoutes(r chi.Router, handler *Handler, authenticate func(http.Handler) http.Handler) {
+	r.Group(func(r chi.Router) {
+		r.Use(authenticate)
+		RegisterRoutes(r, handler)
+	})
 }

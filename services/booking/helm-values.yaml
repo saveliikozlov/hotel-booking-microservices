@@ -23,6 +23,12 @@ env:
     value: "false"
   - name: OTEL_ENDPOINT
     value: "otel-collector-opentelemetry-collector.team-04.svc.cluster.local:4317"
+  - name: OIDC_ISSUER_URL
+    value: "https://keycloak.34.116.253.250.nip.io/realms/team-04"
+  - name: OIDC_AUDIENCE
+    value: "shop-web"
+  - name: OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY
+    value: "true"
   - name: RABBITMQ_HOST
     value: "rabbitmq.messaging.svc.cluster.local"
   - name: RABBITMQ_PORT

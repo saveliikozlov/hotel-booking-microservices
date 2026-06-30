@@ -79,6 +79,36 @@ func TestLoadBookingRabbitMQFromEnv(t *testing.T) {
 	}
 }
 
+func TestLoadBookingOIDCConfig(t *testing.T) {
+	setBookingRequiredEnv(t)
+	t.Setenv("OIDC_ISSUER_URL", "https://issuer.example/realms/team-04")
+	t.Setenv("OIDC_AUDIENCE", "shop-web")
+	t.Setenv("OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY", "true")
+
+	cfg, err := config.LoadBooking()
+	if err != nil {
+		t.Fatalf("LoadBooking: %v", err)
+	}
+	if cfg.OIDCIssuerURL != "https://issuer.example/realms/team-04" {
+		t.Errorf("OIDCIssuerURL = %q", cfg.OIDCIssuerURL)
+	}
+	if cfg.OIDCAudience != "shop-web" {
+		t.Errorf("OIDCAudience = %q", cfg.OIDCAudience)
+	}
+	if !cfg.OIDCBackchannelInsecureSkipVerify {
+		t.Error("OIDCBackchannelInsecureSkipVerify = false, want true")
+	}
+}
+
+func TestLoadBookingRejectsInvalidOIDCBackchannelFlag(t *testing.T) {
+	setBookingRequiredEnv(t)
+	t.Setenv("OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY", "sometimes")
+
+	if _, err := config.LoadBooking(); err == nil {
+		t.Fatal("LoadBooking should reject invalid OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY")
+	}
+}
+
 func TestLoadNotificationDefaults(t *testing.T) {
 	cfg, err := config.LoadNotification()
 	if err != nil {
