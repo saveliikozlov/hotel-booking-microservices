@@ -97,7 +97,16 @@ Coarse, domain-blind policies are applied as two independent middleware layers:
 - User plane (ApiGateway): `RequireUser` (authenticated, Bearer or cookie) + `RequireRole("customer")`.
 - Admin plane (AdminGateway): `RequireUser` + `RequireRole("admin")`.
 
-A request with no valid auth gets 401 (Bearer) or an OIDC challenge (browser); a valid token lacking the required role gets 403. These gateway checks are coarse only; each service still enforces its own authorization (Step 3).
+A request with no valid auth gets 401 (Bearer) or an OIDC challenge (browser); a valid token lacking the required role gets 403. These gateway checks are coarse only; each service still enforces its own authorization (see below).
+
+## Service-level authorization (zero-trust)
+
+Gateway role checks are coarse and domain-blind, so each service re-validates the forwarded JWT itself (issuer + signature + audience against the realm JWKS) and enforces its own rule. A service returns 401 for a request that arrives without a valid token, even though it normally sits behind a gateway.
+
+- **BookingService — resource ownership.** The owner is the token `sub` (never a client-supplied id): `GET /api/bookings` returns only the caller's bookings, and another owner's booking returns 403.
+- **AnalyticsService — role re-check.** It validates the JWT and requires the `admin` role independently of the AdminGateway. It uses `OIDC_AUDIENCE=account`, so any valid realm token passes the JWT layer and the role decides: no token → 401, customer → 403, admin → 200.
+
+Both services reuse the shared `shared/auth` package (Bearer validation + `RequireRole`), so the gateway's coarse check and the service's own check are two independent layers.
 
 ## Dev Cluster TLS
 
@@ -115,7 +124,6 @@ Other dev-only shortcuts and their production alternatives:
 - Session and login state are stored in-memory in a single gateway replica (`replicaCount: 1`). Production should use a shared store (e.g. Redis) with refresh-token rotation, or pin browser sessions to a pod with nginx cookie session-affinity.
 - The login `state` is tracked server-side rather than bound to a pre-auth cookie. Production should additionally bind `state` to a short-lived cookie.
 
-## Planned Work
+## Status
 
-Step 3 remains: BookingService must enforce ownership, and AnalyticsService must
-re-check the `admin` role.
+Ready
