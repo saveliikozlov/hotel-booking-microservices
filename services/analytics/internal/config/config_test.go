@@ -45,3 +45,42 @@ func TestLoadReadsEnv(t *testing.T) {
 		t.Errorf("config not read from env: %+v", cfg)
 	}
 }
+
+func TestLoadDefaultsOIDC(t *testing.T) {
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.OIDCIssuerURL != "https://keycloak.34.116.253.250.nip.io/realms/team-04" {
+		t.Errorf("OIDCIssuerURL = %q", cfg.OIDCIssuerURL)
+	}
+	if cfg.OIDCAudience != "account" {
+		t.Errorf("OIDCAudience = %q, want account", cfg.OIDCAudience)
+	}
+	if cfg.OIDCBackchannelInsecureSkipVerify {
+		t.Error("OIDCBackchannelInsecureSkipVerify = true, want false")
+	}
+}
+
+func TestLoadReadsOIDCEnv(t *testing.T) {
+	t.Setenv("OIDC_ISSUER_URL", "https://issuer.example/realms/team-04")
+	t.Setenv("OIDC_AUDIENCE", "analytics")
+	t.Setenv("OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY", "true")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.OIDCIssuerURL != "https://issuer.example/realms/team-04" ||
+		cfg.OIDCAudience != "analytics" || !cfg.OIDCBackchannelInsecureSkipVerify {
+		t.Errorf("OIDC config not read from env: %+v", cfg)
+	}
+}
+
+func TestLoadRejectsInvalidBoolEnv(t *testing.T) {
+	t.Setenv("OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY", "maybe")
+
+	if _, err := config.Load(); err == nil {
+		t.Fatal("Load should reject invalid OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY")
+	}
+}

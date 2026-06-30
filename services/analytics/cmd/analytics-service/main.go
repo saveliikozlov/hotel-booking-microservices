@@ -14,6 +14,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/app"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/config"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/transport/http"
+	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/auth"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -34,9 +35,19 @@ func main() {
 	client := clickhouseadapter.NewClient(cfg.ClickHouseURL, cfg.ClickHouseDatabase, cfg.ClickHouseUser, cfg.ClickHousePassword)
 	service := app.NewService(clickhouseadapter.NewRepository(client))
 
+	bearer, err := gatewayauth.NewBearerAuthenticator(ctx, gatewayauth.Config{
+		IssuerURL:                     cfg.OIDCIssuerURL,
+		Audience:                      cfg.OIDCAudience,
+		BackchannelInsecureSkipVerify: cfg.OIDCBackchannelInsecureSkipVerify,
+	}, logger)
+	if err != nil {
+		logger.Error("auth setup error", "error", err)
+		os.Exit(1)
+	}
+
 	router := chi.NewRouter()
 	transport.RegisterHealthRoutes(router, client, 2*time.Second)
-	transport.RegisterRoutes(router, transport.NewHandler(service))
+	transport.RegisterAuthenticatedRoutes(router, transport.NewHandler(service), bearer.Middleware, gatewayauth.RequireRole("admin"))
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),
