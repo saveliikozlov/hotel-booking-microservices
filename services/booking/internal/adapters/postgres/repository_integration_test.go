@@ -135,6 +135,42 @@ func TestRepositoryCreatePendingReturnsAllFields(t *testing.T) {
 	}
 }
 
+func TestRepositoryListByOwnerFiltersBookings(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+
+	aliceBooking, err := repo.CreatePendingSaga(ctx, "alice-sub", roomID, mustDate(t, "2099-02-01"), mustDate(t, "2099-02-03"), 1600000, []uuid.UUID{guestID}, false, now)
+	if err != nil {
+		t.Fatalf("CreatePendingSaga alice: %v", err)
+	}
+	otherBooking, err := repo.CreatePendingSaga(ctx, "other-sub", roomID, mustDate(t, "2099-02-10"), mustDate(t, "2099-02-12"), 1600000, []uuid.UUID{guestID}, false, now.Add(time.Second))
+	if err != nil {
+		t.Fatalf("CreatePendingSaga other: %v", err)
+	}
+
+	bookings, err := repo.ListByOwner(ctx, "alice-sub", pagination.Page{Limit: 10})
+	if err != nil {
+		t.Fatalf("ListByOwner: %v", err)
+	}
+	if len(bookings) != 1 {
+		t.Fatalf("len(bookings) = %d, want 1", len(bookings))
+	}
+	if bookings[0].ID != aliceBooking.ID {
+		t.Fatalf("booking ID = %s, want alice booking %s", bookings[0].ID, aliceBooking.ID)
+	}
+	if bookings[0].ID == otherBooking.ID {
+		t.Fatalf("ListByOwner returned other owner's booking %s", otherBooking.ID)
+	}
+	if bookings[0].OwnerSubject != "alice-sub" {
+		t.Fatalf("OwnerSubject = %q, want alice-sub", bookings[0].OwnerSubject)
+	}
+}
+
 func TestRepositoryCancelReturnsAllFields(t *testing.T) {
 	ctx := context.Background()
 	pool := postgresPool(t, ctx)
