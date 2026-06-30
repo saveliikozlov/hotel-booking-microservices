@@ -46,21 +46,46 @@ Routes proxied behind the user-plane auth:
 - `/api/rooms/**` -> `hotel-service`
 - `/api/bookings/**` -> `booking-service`
 
+## AdminGateway
+
+Admin traffic enters through:
+
+`https://team-04.admin.34.116.253.250.nip.io`
+
+AdminGateway imports the same shared dual-auth/BFF package as ApiGateway. It
+uses the `shop-admin` confidential client and keeps a separate in-memory browser
+session. Kubernetes injects the `admin-gateway-oidc-secret` value into
+`OIDC_CLIENT_SECRET`; source code contains no client secret.
+
+AdminGateway protects these routes:
+
+- `/api/analytics/**` -> `analytics-service` as `/analytics/**`
+- `/api/hotels/**` -> `hotel-service`
+- `/api/rooms/**` -> `hotel-service`
+
 ### Getting tokens for testing
 
-- Bearer (alice/bob): password grant against `shop-web` (direct access grants
-  are enabled), e.g.
+- User-plane Bearer (alice/bob): use password grant against `shop-web`, e.g.
   `curl -d grant_type=password -d client_id=shop-web -d client_secret=<secret>
   -d username=alice -d password=alice -d scope='openid offline_access'
   https://keycloak.34.116.253.250.nip.io/realms/team-04/protocol/openid-connect/token`,
-  then send `Authorization: Bearer <access_token>` to the gateway.
-- Browser: open `https://team-04.api.34.116.253.250.nip.io/login`, sign in as
-  alice/bob; the session cookie is set automatically and no token is exposed to
-  the page.
+  then send `Authorization: Bearer <access_token>` to the ApiGateway.
+- Admin-plane Bearer (alice/bob): use the same request with
+  `client_id=shop-admin` and the `admin-gateway-oidc-secret` value. Send
+  `Authorization: Bearer <access_token>` to the AdminGateway.
+- Browser: open either gateway's `/login` endpoint and sign in as alice/bob. The
+  gateway sets the session cookie and keeps token material server-side.
+
+Gateway RBAC boundary:
+
+- Alice (`customer`) on `https://team-04.admin.34.116.253.250.nip.io/api/analytics/hotels-by-city`
+  -> `403 Forbidden`.
+- Bob (`admin`) on the same admin endpoint -> `200 OK`.
 
 ## Authorization (RBAC)
 
-The reusable auth setup lives in the shared Go package `shared/auth`, consumed by both the ApiGateway and (Step 2B) the AdminGateway — no copy-pasted auth code.
+ApiGateway and AdminGateway both import `shared/auth` for dual auth, token
+forwarding, and role checks. They do not copy auth setup.
 
 Roles come from Keycloak's nested `realm_access.roles` claim. The gateway maps them into a request `Principal` for **both** authentication modes:
 
@@ -70,7 +95,7 @@ Roles come from Keycloak's nested `realm_access.roles` claim. The gateway maps t
 Coarse, domain-blind policies are applied as two independent middleware layers:
 
 - User plane (ApiGateway): `RequireUser` (authenticated, Bearer or cookie) + `RequireRole("customer")`.
-- Admin plane (AdminGateway, Step 2B): `RequireUser` + `RequireRole("admin")`.
+- Admin plane (AdminGateway): `RequireUser` + `RequireRole("admin")`.
 
 A request with no valid auth gets 401 (Bearer) or an OIDC challenge (browser); a valid token lacking the required role gets 403. These gateway checks are coarse only; each service still enforces its own authorization (Step 3).
 
@@ -92,4 +117,5 @@ Other dev-only shortcuts and their production alternatives:
 
 ## Planned Work
 
-The AdminGateway and its admin-plane `admin` role check (Step 2B), and service-side authorization — BookingService ownership and AnalyticsService role re-check (Step 3) — remain pending.
+Step 3 remains: BookingService must enforce ownership, and AnalyticsService must
+re-check the `admin` role.

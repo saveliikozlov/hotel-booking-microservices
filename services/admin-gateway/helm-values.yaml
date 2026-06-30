@@ -1,0 +1,40 @@
+replicaCount: 1
+
+image:
+  pullPolicy: Always
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+ingress:
+  enabled: true
+  host: team-04.admin.34.116.253.250.nip.io
+  ingressClassName: nginx
+
+migrations:
+  enabled: false
+
+env:
+  - name: PORT
+    value: "8080"
+  - name: ANALYTICS_SERVICE_URL
+    value: "http://analytics-service.team-04.svc.cluster.local"
+  - name: HOTEL_SERVICE_URL
+    value: "http://hotel-service.team-04.svc.cluster.local"
+  - name: OIDC_ISSUER_URL
+    value: "https://keycloak.34.116.253.250.nip.io/realms/team-04"
+  - name: OIDC_AUDIENCE
+    value: "shop-admin"
+  - name: OIDC_CLIENT_ID
+    value: "shop-admin"
+  - name: GATEWAY_BASE_URL
+    value: "https://team-04.admin.34.116.253.250.nip.io"
+  - name: OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY
+    value: "true"
+
+envFromSecrets:
+  - name: OIDC_CLIENT_SECRET
+    secretName: admin-gateway-oidc-secret
+    secretKey: Oidc__ClientSecret
