@@ -21,8 +21,8 @@ resources:
     cpu: 15m
     memory: 96Mi
   limits:
-    cpu: 500m
-    memory: 512Mi
+    cpu: 200m
+    memory: 256Mi
 
 startupProbe:
   failureThreshold: 30
