@@ -39,7 +39,7 @@ func TestRepositoryAvailabilityWithRealPostgres(t *testing.T) {
 		t.Fatal("fresh seeded room should be available")
 	}
 
-	created, err := repo.CreatePendingSaga(ctx, roomID, checkIn, checkOut, 1600000, []uuid.UUID{guestID}, false, now)
+	created, err := repo.CreatePendingSaga(ctx, "owner-sub", roomID, checkIn, checkOut, 1600000, []uuid.UUID{guestID}, false, now)
 	if err != nil {
 		t.Fatalf("CreatePendingSaga: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestRepositoryLifecycleTransitionsUseDatabasePredicates(t *testing.T) {
 	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
 	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 
-	pending, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-07-01"), mustDate(t, "2099-07-03"), 1600000, []uuid.UUID{guestID}, false, now.Add(-24*time.Hour))
+	pending, err := repo.CreatePendingSaga(ctx, "owner-sub", roomID, mustDate(t, "2099-07-01"), mustDate(t, "2099-07-03"), 1600000, []uuid.UUID{guestID}, false, now.Add(-24*time.Hour))
 	if err != nil {
 		t.Fatalf("CreatePendingSaga: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestRepositoryCreatePendingReturnsAllFields(t *testing.T) {
 	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 	totalCents := 4800000
 
-	b, err := repo.CreatePendingSaga(ctx, roomID, checkIn, checkOut, totalCents, []uuid.UUID{guest1, guest2}, false, now)
+	b, err := repo.CreatePendingSaga(ctx, "owner-sub", roomID, checkIn, checkOut, totalCents, []uuid.UUID{guest1, guest2}, false, now)
 	if err != nil {
 		t.Fatalf("CreatePendingSaga: %v", err)
 	}
@@ -135,6 +135,42 @@ func TestRepositoryCreatePendingReturnsAllFields(t *testing.T) {
 	}
 }
 
+func TestRepositoryListByOwnerFiltersBookings(t *testing.T) {
+	ctx := context.Background()
+	pool := postgresPool(t, ctx)
+	repo := postgres.NewRepository(pool)
+
+	roomID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2")
+	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
+
+	aliceBooking, err := repo.CreatePendingSaga(ctx, "alice-sub", roomID, mustDate(t, "2099-02-01"), mustDate(t, "2099-02-03"), 1600000, []uuid.UUID{guestID}, false, now)
+	if err != nil {
+		t.Fatalf("CreatePendingSaga alice: %v", err)
+	}
+	otherBooking, err := repo.CreatePendingSaga(ctx, "other-sub", roomID, mustDate(t, "2099-02-10"), mustDate(t, "2099-02-12"), 1600000, []uuid.UUID{guestID}, false, now.Add(time.Second))
+	if err != nil {
+		t.Fatalf("CreatePendingSaga other: %v", err)
+	}
+
+	bookings, err := repo.ListByOwner(ctx, "alice-sub", pagination.Page{Limit: 10})
+	if err != nil {
+		t.Fatalf("ListByOwner: %v", err)
+	}
+	if len(bookings) != 1 {
+		t.Fatalf("len(bookings) = %d, want 1", len(bookings))
+	}
+	if bookings[0].ID != aliceBooking.ID {
+		t.Fatalf("booking ID = %s, want alice booking %s", bookings[0].ID, aliceBooking.ID)
+	}
+	if bookings[0].ID == otherBooking.ID {
+		t.Fatalf("ListByOwner returned other owner's booking %s", otherBooking.ID)
+	}
+	if bookings[0].OwnerSubject != "alice-sub" {
+		t.Fatalf("OwnerSubject = %q, want alice-sub", bookings[0].OwnerSubject)
+	}
+}
+
 func TestRepositoryCancelReturnsAllFields(t *testing.T) {
 	ctx := context.Background()
 	pool := postgresPool(t, ctx)
@@ -144,7 +180,7 @@ func TestRepositoryCancelReturnsAllFields(t *testing.T) {
 	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
 	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 
-	pending, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-03-01"), mustDate(t, "2099-03-04"), 2400000, []uuid.UUID{guestID}, false, now)
+	pending, err := repo.CreatePendingSaga(ctx, "owner-sub", roomID, mustDate(t, "2099-03-01"), mustDate(t, "2099-03-04"), 2400000, []uuid.UUID{guestID}, false, now)
 	if err != nil {
 		t.Fatalf("CreatePendingSaga: %v", err)
 	}
@@ -170,7 +206,7 @@ func TestRepositoryCompleteReturnsAllFields(t *testing.T) {
 	guestID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
 	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 
-	pending, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-04-01"), mustDate(t, "2099-04-04"), 2400000, []uuid.UUID{guestID}, false, now)
+	pending, err := repo.CreatePendingSaga(ctx, "owner-sub", roomID, mustDate(t, "2099-04-01"), mustDate(t, "2099-04-04"), 2400000, []uuid.UUID{guestID}, false, now)
 	if err != nil {
 		t.Fatalf("CreatePendingSaga: %v", err)
 	}
@@ -201,11 +237,11 @@ func TestRepositoryListPaginatesOnDistinctBookings(t *testing.T) {
 	now := time.Date(2026, 5, 18, 12, 0, 0, 0, time.UTC)
 
 	// Create 2 bookings; the second has 2 guests.
-	_, err := repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-05-01"), mustDate(t, "2099-05-03"), 1600000, []uuid.UUID{guest1}, false, now)
+	_, err := repo.CreatePendingSaga(ctx, "owner-sub", roomID, mustDate(t, "2099-05-01"), mustDate(t, "2099-05-03"), 1600000, []uuid.UUID{guest1}, false, now)
 	if err != nil {
 		t.Fatalf("CreatePendingSaga first: %v", err)
 	}
-	_, err = repo.CreatePendingSaga(ctx, roomID, mustDate(t, "2099-05-10"), mustDate(t, "2099-05-13"), 4800000, []uuid.UUID{guest1, guest2}, false, now.Add(time.Second))
+	_, err = repo.CreatePendingSaga(ctx, "owner-sub", roomID, mustDate(t, "2099-05-10"), mustDate(t, "2099-05-13"), 4800000, []uuid.UUID{guest1, guest2}, false, now.Add(time.Second))
 	if err != nil {
 		t.Fatalf("CreatePendingSaga second: %v", err)
 	}
@@ -252,6 +288,7 @@ func TestRepositorySchemaAllowsCancellingStatus(t *testing.T) {
 
 	created, err := repo.CreatePendingSaga(
 		ctx,
+		"owner-sub",
 		uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2"),
 		mustDate(t, "2099-12-01"),
 		mustDate(t, "2099-12-03"),

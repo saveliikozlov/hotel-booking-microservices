@@ -25,6 +25,12 @@ env:
     value: "team_04"
   - name: CLICKHOUSE_USER
     value: "default"
+  - name: OIDC_ISSUER_URL
+    value: "https://keycloak.34.116.253.250.nip.io/realms/team-04"
+  - name: OIDC_AUDIENCE
+    value: "account"
+  - name: OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY
+    value: "true"
 
 envFromSecrets:
   - name: CLICKHOUSE_PASSWORD

@@ -206,6 +206,10 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", validationErr.Message)
 	case errors.Is(err, app.ErrNotFound):
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
+	case errors.Is(err, app.ErrUnauthenticated):
+		httpjson.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication is required")
+	case errors.Is(err, app.ErrForbidden):
+		httpjson.WriteError(w, http.StatusForbidden, "forbidden", "booking belongs to another user")
 	case errors.Is(err, app.ErrGuestCapacityExceeded):
 		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "guest count exceeds room capacity")
 	case errors.Is(err, app.ErrGuestMissing):

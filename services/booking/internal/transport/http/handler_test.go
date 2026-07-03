@@ -11,9 +11,12 @@ import (
 	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
+	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/auth"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/clock"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/httpjson"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/pagination"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
@@ -35,12 +38,45 @@ func TestBookingUnknownRouteReturnsJSONNotFound(t *testing.T) {
 	}
 }
 
+func TestRegisterAuthenticatedRoutesRequiresAuthForBookingAPI(t *testing.T) {
+	router := chi.NewRouter()
+	RegisterAuthenticatedRoutes(router, NewHandler(&fakeService{}), requireTestBearer)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/bookings", nil)
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	}
+	if !strings.Contains(rec.Body.String(), `"code":"unauthorized"`) {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+func TestRegisterAuthenticatedRoutesAllowsAuthenticatedBookingAPI(t *testing.T) {
+	router := chi.NewRouter()
+	RegisterAuthenticatedRoutes(router, NewHandler(&fakeService{}), requireTestBearer)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/bookings", nil)
+	req.Header.Set("Authorization", "Bearer test-token")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+}
+
 func TestCreateRejectsMissingGuestsBeforeCallingDependencies(t *testing.T) {
 	fixedClk := clock.Clock(func() time.Time { return fixedNow })
 	router := NewRouter(app.NewService(&fakeStore{}, &fakeSagaRepo{}, nil, fixedClk, app.Metrics{}))
 
 	body := `{"roomId":"` + uuid.NewString() + `","guestIds":[],"checkInDate":"2099-06-01","checkOutDate":"2099-06-03"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))
+	req = req.WithContext(gatewayauth.WithPrincipal(req.Context(), gatewayauth.Principal{Subject: "alice-sub"}))
 	rec := httptest.NewRecorder()
 
 	router.ServeHTTP(rec, req)
@@ -169,6 +205,9 @@ func (f *fakeService) Delete(context.Context, uuid.UUID) error { return nil }
 type fakeStore struct{}
 
 func (f *fakeStore) List(context.Context, pagination.Page) ([]app.Booking, error) { return nil, nil }
+func (f *fakeStore) ListByOwner(context.Context, string, pagination.Page) ([]app.Booking, error) {
+	return nil, nil
+}
 func (f *fakeStore) Get(context.Context, uuid.UUID) (app.Booking, error) {
 	return app.Booking{}, nil
 }
@@ -178,7 +217,7 @@ func (f *fakeStore) GetWithSaga(context.Context, uuid.UUID) (app.Booking, *app.S
 func (f *fakeStore) HasActiveOverlap(context.Context, uuid.UUID, time.Time, time.Time) (bool, error) {
 	return false, nil
 }
-func (f *fakeStore) CreatePendingSaga(context.Context, uuid.UUID, time.Time, time.Time, int, []uuid.UUID, bool, time.Time) (app.Booking, error) {
+func (f *fakeStore) CreatePendingSaga(context.Context, string, uuid.UUID, time.Time, time.Time, int, []uuid.UUID, bool, time.Time) (app.Booking, error) {
 	return app.Booking{}, nil
 }
 func (f *fakeStore) Cancel(context.Context, uuid.UUID, time.Time) (app.Booking, error) {
@@ -193,4 +232,14 @@ type fakeSagaRepo struct{}
 
 func (f *fakeSagaRepo) Advance(context.Context, uuid.UUID, string, uuid.UUID, func(app.Saga, app.Booking) (app.SagaStep, bool, error)) (app.SagaAdvanceResult, error) {
 	return app.SagaAdvanceResult{}, nil
+}
+
+func requireTestBearer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			httpjson.WriteError(w, http.StatusUnauthorized, "unauthorized", "bearer token is required")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

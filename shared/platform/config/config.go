@@ -8,20 +8,23 @@ import (
 )
 
 type BookingConfig struct {
-	Port             string
-	DatabaseURL      string
-	OtelEndpoint     string
-	RabbitMQHost     string
-	RabbitMQPort     string
-	RabbitMQUser     string
-	RabbitMQPassword string
-	RabbitMQVhost    string
-	KafkaBrokers     []string
-	KafkaRoomTopic   string
-	KafkaRoomGroup   string
-	KafkaGuestTopic  string
-	KafkaGuestGroup  string
-	KafkaClientID    string
+	Port                              string
+	DatabaseURL                       string
+	OtelEndpoint                      string
+	OIDCIssuerURL                     string
+	OIDCAudience                      string
+	OIDCBackchannelInsecureSkipVerify bool
+	RabbitMQHost                      string
+	RabbitMQPort                      string
+	RabbitMQUser                      string
+	RabbitMQPassword                  string
+	RabbitMQVhost                     string
+	KafkaBrokers                      []string
+	KafkaRoomTopic                    string
+	KafkaRoomGroup                    string
+	KafkaGuestTopic                   string
+	KafkaGuestGroup                   string
+	KafkaClientID                     string
 }
 
 type HotelConfig struct {
@@ -57,21 +60,28 @@ type NotificationConfig struct {
 }
 
 func LoadBooking() (BookingConfig, error) {
+	insecureBackchannel, err := getenvBool("OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY", false)
+	if err != nil {
+		return BookingConfig{}, err
+	}
 	cfg := BookingConfig{
-		Port:             getenv("PORT", "8080"),
-		DatabaseURL:      os.Getenv("DATABASE_URL"),
-		OtelEndpoint:     os.Getenv("OTEL_ENDPOINT"),
-		RabbitMQHost:     getenv("RABBITMQ_HOST", "localhost"),
-		RabbitMQPort:     getenv("RABBITMQ_PORT", "5672"),
-		RabbitMQUser:     getenv("RABBITMQ_USER", "guest"),
-		RabbitMQPassword: getenv("RABBITMQ_PASSWORD", "guest"),
-		RabbitMQVhost:    getenv("RABBITMQ_VHOST", "/"),
-		KafkaBrokers:     splitAndTrim(os.Getenv("KAFKA_BROKERS")),
-		KafkaRoomTopic:   getenv("KAFKA_ROOM_TOPIC", "team-04.hotel.public.rooms"),
-		KafkaRoomGroup:   getenv("KAFKA_ROOM_GROUP", "team-04-booking-room-replica"),
-		KafkaGuestTopic:  getenv("KAFKA_GUEST_TOPIC", "team-04.guests.public.guests"),
-		KafkaGuestGroup:  getenv("KAFKA_GUEST_GROUP", "team-04-booking-guest-replica"),
-		KafkaClientID:    getenv("KAFKA_CLIENT_ID", "booking-service"),
+		Port:                              getenv("PORT", "8080"),
+		DatabaseURL:                       os.Getenv("DATABASE_URL"),
+		OtelEndpoint:                      os.Getenv("OTEL_ENDPOINT"),
+		OIDCIssuerURL:                     getenv("OIDC_ISSUER_URL", "https://keycloak.34.116.253.250.nip.io/realms/team-04"),
+		OIDCAudience:                      getenv("OIDC_AUDIENCE", "shop-web"),
+		OIDCBackchannelInsecureSkipVerify: insecureBackchannel,
+		RabbitMQHost:                      getenv("RABBITMQ_HOST", "localhost"),
+		RabbitMQPort:                      getenv("RABBITMQ_PORT", "5672"),
+		RabbitMQUser:                      getenv("RABBITMQ_USER", "guest"),
+		RabbitMQPassword:                  getenv("RABBITMQ_PASSWORD", "guest"),
+		RabbitMQVhost:                     getenv("RABBITMQ_VHOST", "/"),
+		KafkaBrokers:                      splitAndTrim(os.Getenv("KAFKA_BROKERS")),
+		KafkaRoomTopic:                    getenv("KAFKA_ROOM_TOPIC", "team-04.hotel.public.rooms"),
+		KafkaRoomGroup:                    getenv("KAFKA_ROOM_GROUP", "team-04-booking-room-replica"),
+		KafkaGuestTopic:                   getenv("KAFKA_GUEST_TOPIC", "team-04.guests.public.guests"),
+		KafkaGuestGroup:                   getenv("KAFKA_GUEST_GROUP", "team-04-booking-guest-replica"),
+		KafkaClientID:                     getenv("KAFKA_CLIENT_ID", "booking-service"),
 	}
 	if cfg.DatabaseURL == "" {
 		return BookingConfig{}, fmt.Errorf("DATABASE_URL is required")
@@ -143,6 +153,18 @@ func getenv(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func getenvBool(key string, fallback bool) (bool, error) {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s must be a boolean: %w", key, err)
+	}
+	return parsed, nil
 }
 
 func splitAndTrim(value string) []string {

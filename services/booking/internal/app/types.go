@@ -10,6 +10,7 @@ import (
 
 type Booking struct {
 	ID              uuid.UUID   `json:"id"`
+	OwnerSubject    string      `json:"-"`
 	RoomID          uuid.UUID   `json:"roomId"`
 	CheckInDate     string      `json:"checkInDate"`
 	CheckOutDate    string      `json:"checkOutDate"`
@@ -21,6 +22,7 @@ type Booking struct {
 
 type StoredBooking struct {
 	ID              uuid.UUID
+	OwnerSubject    string
 	RoomID          uuid.UUID
 	CheckInDate     time.Time
 	CheckOutDate    time.Time
@@ -71,6 +73,7 @@ type GuestReplica struct {
 func (b StoredBooking) Public() Booking {
 	return Booking{
 		ID:              b.ID,
+		OwnerSubject:    b.OwnerSubject,
 		RoomID:          b.RoomID,
 		CheckInDate:     daterange.Format(b.CheckInDate),
 		CheckOutDate:    daterange.Format(b.CheckOutDate),

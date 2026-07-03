@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (r *Repository) CreatePendingSaga(ctx context.Context, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, forceConfirmationFailure bool, now time.Time) (app.Booking, error) {
+func (r *Repository) CreatePendingSaga(ctx context.Context, ownerSubject string, roomID uuid.UUID, checkIn, checkOut time.Time, totalPriceCents int, guestIDs []uuid.UUID, forceConfirmationFailure bool, now time.Time) (app.Booking, error) {
 	now = now.Truncate(time.Microsecond)
 	correlationID := correlation.IDFromContext(ctx)
 
@@ -29,9 +29,9 @@ func (r *Repository) CreatePendingSaga(ctx context.Context, roomID uuid.UUID, ch
 
 	bookingID := uuid.New()
 	if _, err = tx.Exec(ctx, `
-		insert into bookings (id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at)
-		values ($1,$2,$3,$4,$5,$6,$7)`,
-		bookingID, roomID, checkIn, checkOut, app.StatusPending, totalPriceCents, now); err != nil {
+		insert into bookings (id, owner_subject, room_id, check_in_date, check_out_date, status, total_price_cents, created_at)
+		values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		bookingID, ownerSubject, roomID, checkIn, checkOut, app.StatusPending, totalPriceCents, now); err != nil {
 		return app.Booking{}, err
 	}
 
@@ -69,6 +69,7 @@ func (r *Repository) CreatePendingSaga(ctx context.Context, roomID uuid.UUID, ch
 
 	stored := app.StoredBooking{
 		ID:              bookingID,
+		OwnerSubject:    ownerSubject,
 		RoomID:          roomID,
 		CheckInDate:     checkIn,
 		CheckOutDate:    checkOut,
@@ -163,7 +164,7 @@ func (r *Repository) Advance(ctx context.Context, messageID uuid.UUID, messageTy
 
 func (r *Repository) loadBookingTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (app.Booking, error) {
 	var b app.StoredBooking
-	if err := scanBooking(tx.QueryRow(ctx, `select id, room_id, check_in_date, check_out_date, status, total_price_cents, created_at from bookings where id=$1`, id), &b); err != nil {
+	if err := scanBooking(tx.QueryRow(ctx, `select id, owner_subject, room_id, check_in_date, check_out_date, status, total_price_cents, created_at from bookings where id=$1`, id), &b); err != nil {
 		return app.Booking{}, err
 	}
 	rows, err := tx.Query(ctx, `select guest_id from booking_guests where booking_id=$1 order by guest_id`, id)
