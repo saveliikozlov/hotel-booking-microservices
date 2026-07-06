@@ -39,3 +39,29 @@ CREATE TABLE IF NOT EXISTS team_04.guests
 )
 ENGINE = ReplacingMergeTree(replica_lsn)
 ORDER BY id;
+
+CREATE TABLE IF NOT EXISTS team_04.bookings
+(
+    id String,
+    owner_subject String,
+    room_id String,
+    check_in_date String,
+    check_out_date String,
+    status String,
+    total_price_cents Int32,
+    created_at DateTime64(6, 'UTC'),
+    replica_lsn Int64 DEFAULT 0,
+    is_deleted String DEFAULT 'false'
+)
+ENGINE = ReplacingMergeTree(replica_lsn)
+ORDER BY id;
+
+CREATE TABLE IF NOT EXISTS team_04.booking_guests
+(
+    booking_id String,
+    guest_id String,
+    replica_lsn Int64 DEFAULT 0,
+    is_deleted String DEFAULT 'false'
+)
+ENGINE = ReplacingMergeTree(replica_lsn)
+ORDER BY (booking_id, guest_id);

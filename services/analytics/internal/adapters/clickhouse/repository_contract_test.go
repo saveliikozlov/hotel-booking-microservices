@@ -55,6 +55,20 @@ func TestAnalyticsQueriesPreserveClickHouseReadModelContracts(t *testing.T) {
 				"toInt64(uniqExactIf",
 			},
 		},
+		{
+			name: "guest booking summary",
+			sql:  guestBookingSummarySQL,
+			required: []string{
+				"FROM booking_guests AS bg FINAL",
+				"INNER JOIN bookings AS b FINAL",
+				"WHERE bg.guest_id = %s",
+				"bg.is_deleted = 'false'",
+				"b.is_deleted = 'false'",
+				"toInt64(countIf(b.status = 'Completed')) AS completedBookings",
+				"toInt64(countIf(b.status IN ('Cancelled', 'Cancelling'))) AS cancelledBookings",
+				"toInt64(countIf(b.created_at >= now('UTC') - INTERVAL 30 DAY)) AS recentBookings",
+			},
+		},
 	}
 
 	for _, test := range tests {

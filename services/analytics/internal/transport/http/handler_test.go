@@ -19,6 +19,7 @@ type fakeService struct {
 	capacity   []app.HotelCapacity
 	roomPrices []app.RoomPriceSummary
 	guests     app.GuestsSummary
+	booking    app.GuestBookingSummary
 	err        error
 }
 
@@ -36,6 +37,12 @@ func (f fakeService) RoomPriceSummary(context.Context) ([]app.RoomPriceSummary, 
 
 func (f fakeService) GuestsSummary(context.Context) (app.GuestsSummary, error) {
 	return f.guests, f.err
+}
+
+func (f fakeService) GuestBookingSummary(_ context.Context, guestID string) (app.GuestBookingSummary, error) {
+	result := f.booking
+	result.GuestID = guestID
+	return result, f.err
 }
 
 func newRouter(s transport.AnalyticsService) *chi.Mux {
@@ -130,10 +137,45 @@ func TestGuestsSummaryReturnsAggregate(t *testing.T) {
 	}
 }
 
+func TestGuestBookingSummaryReturnsAggregate(t *testing.T) {
+	r := newRouter(fakeService{booking: app.GuestBookingSummary{
+		CompletedBookings: 3,
+		CancelledBookings: 1,
+		RecentBookings:    1,
+	}})
+
+	req := httptest.NewRequest(http.MethodGet, "/analytics/guest-booking-summary?guestId=guest-1", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var summary app.GuestBookingSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &summary); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if summary.GuestID != "guest-1" || summary.CompletedBookings != 3 || summary.CancelledBookings != 1 || summary.RecentBookings != 1 {
+		t.Fatalf("summary = %+v", summary)
+	}
+}
+
+func TestGuestBookingSummaryRequiresGuestID(t *testing.T) {
+	r := newRouter(fakeService{})
+
+	req := httptest.NewRequest(http.MethodGet, "/analytics/guest-booking-summary", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
 func TestHandlerReturns503OnQueryError(t *testing.T) {
 	r := newRouter(fakeService{err: errors.New("clickhouse down")})
 
-	for _, path := range []string{"/analytics/hotels-by-city", "/analytics/hotel-capacity", "/analytics/room-price-summary", "/analytics/guests-summary"} {
+	for _, path := range []string{"/analytics/hotels-by-city", "/analytics/hotel-capacity", "/analytics/room-price-summary", "/analytics/guests-summary", "/analytics/guest-booking-summary?guestId=guest-1"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)

@@ -36,3 +36,6 @@ envFromSecrets:
   - name: CLICKHOUSE_PASSWORD
     secretName: clickhouse-creds
     secretKey: password
+  - name: ANALYTICS_INTERNAL_TOKEN
+    secretName: analytics-internal-token
+    secretKey: token

@@ -15,6 +15,7 @@ type Config struct {
 	OIDCIssuerURL                     string
 	OIDCAudience                      string
 	OIDCBackchannelInsecureSkipVerify bool
+	InternalToken                     string
 }
 
 func Load() (Config, error) {
@@ -32,6 +33,7 @@ func Load() (Config, error) {
 		OIDCIssuerURL:                     getenv("OIDC_ISSUER_URL", "https://keycloak.34.116.253.250.nip.io/realms/team-04"),
 		OIDCAudience:                      getenv("OIDC_AUDIENCE", "account"),
 		OIDCBackchannelInsecureSkipVerify: insecureBackchannel,
+		InternalToken:                     os.Getenv("ANALYTICS_INTERNAL_TOKEN"),
 	}
 	if cfg.ClickHouseURL == "" {
 		return Config{}, fmt.Errorf("CLICKHOUSE_URL is required")

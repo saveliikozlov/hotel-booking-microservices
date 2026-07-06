@@ -48,6 +48,7 @@ func main() {
 	router := chi.NewRouter()
 	transport.RegisterHealthRoutes(router, client, 2*time.Second)
 	transport.RegisterAuthenticatedRoutes(router, transport.NewHandler(service), bearer.Middleware, gatewayauth.RequireRole("admin"))
+	transport.RegisterInternalRoutes(router, transport.NewHandler(service), cfg.InternalToken)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),

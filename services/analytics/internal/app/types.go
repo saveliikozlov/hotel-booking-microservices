@@ -26,3 +26,10 @@ type GuestsSummary struct {
 	GuestsCreatedLast30Days int64 `json:"guestsCreatedLast30Days"`
 	UniqueEmailDomains      int64 `json:"uniqueEmailDomains"`
 }
+
+type GuestBookingSummary struct {
+	GuestID           string `json:"guestId"`
+	CompletedBookings int64  `json:"completedBookings"`
+	CancelledBookings int64  `json:"cancelledBookings"`
+	RecentBookings    int64  `json:"recentBookings"`
+}
