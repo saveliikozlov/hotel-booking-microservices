@@ -16,6 +16,8 @@ spec:
     metadata:
       labels:
         app: topology-migrator
+      annotations:
+        linkerd.io/inject: disabled
     spec:
       restartPolicy: Never
       containers:
