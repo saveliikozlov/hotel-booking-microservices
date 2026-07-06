@@ -12,13 +12,15 @@ import (
 )
 
 type Targets struct {
-	HotelServiceURL   string
-	BookingServiceURL string
+	HotelServiceURL      string
+	BookingServiceURL    string
+	GuestScoreServiceURL string
 }
 
 func RegisterRoutes(r chi.Router, targets Targets, middlewares ...func(http.Handler) http.Handler) {
 	hotelProxy := reverseProxy(mustParseURL(targets.HotelServiceURL))
 	bookingProxy := reverseProxy(mustParseURL(targets.BookingServiceURL))
+	guestScoreProxy := reverseProxy(mustParseURL(targets.GuestScoreServiceURL))
 
 	r.NotFound(httpjson.NotFoundHandler)
 	r.MethodNotAllowed(httpjson.MethodNotAllowedHandler)
@@ -32,6 +34,7 @@ func RegisterRoutes(r chi.Router, targets Targets, middlewares ...func(http.Hand
 		registerPrefix(r, "/api/hotels", hotelProxy)
 		registerPrefix(r, "/api/rooms", hotelProxy)
 		registerPrefix(r, "/api/bookings", bookingProxy)
+		registerPrefix(r, "/guest-score", guestScoreProxy)
 	})
 }
 

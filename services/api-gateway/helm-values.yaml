@@ -23,6 +23,8 @@ env:
     value: "http://hotel-service.team-04.svc.cluster.local"
   - name: BOOKING_SERVICE_URL
     value: "http://booking-service.team-04.svc.cluster.local"
+  - name: GUEST_SCORE_SERVICE_URL
+    value: "http://guest-score-service.team-04.svc.cluster.local"
   - name: OIDC_ISSUER_URL
     value: "https://keycloak.34.116.253.250.nip.io/realms/team-04"
   - name: OIDC_AUDIENCE

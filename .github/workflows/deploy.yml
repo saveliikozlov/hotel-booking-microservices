@@ -9,6 +9,7 @@ on:
       - 'services/api-gateway/**'
       - 'services/booking/**'
       - 'services/guest/**'
+      - 'services/guest-score/**'
       - 'services/hotel/**'
       - 'services/notification/**'
       - 'services/topology-migrator/**'
@@ -31,6 +32,7 @@ on:
       - 'services/api-gateway/**'
       - 'services/booking/**'
       - 'services/guest/**'
+      - 'services/guest-score/**'
       - 'services/hotel/**'
       - 'services/notification/**'
       - 'services/topology-migrator/**'
@@ -62,6 +64,7 @@ jobs:
       api_gateway: ${{ steps.filter.outputs.api_gateway }}
       booking: ${{ steps.filter.outputs.booking }}
       guest: ${{ steps.filter.outputs.guest }}
+      guest_score: ${{ steps.filter.outputs.guest_score }}
       hotel: ${{ steps.filter.outputs.hotel }}
       notification: ${{ steps.filter.outputs.notification }}
       topology: ${{ steps.filter.outputs.topology }}
@@ -115,6 +118,15 @@ jobs:
             guest:
               - 'migrations/**'
               - 'services/guest/**'
+              - 'shared/**'
+              - 'helm/service/**'
+              - 'go.mod'
+              - 'go.sum'
+              - '.github/workflows/deploy.yml'
+              - '.github/workflows/reusable-build-service.yml'
+              - '.github/workflows/reusable-deploy-service.yml'
+            guest_score:
+              - 'services/guest-score/**'
               - 'shared/**'
               - 'helm/service/**'
               - 'go.mod'
@@ -204,6 +216,16 @@ jobs:
       dockerfile: services/guest/Dockerfile
     secrets: inherit
 
+  build-guest-score:
+    name: Build GuestScoreService
+    needs: [changes, ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.guest_score == 'true'
+    uses: ./.github/workflows/reusable-build-service.yml
+    with:
+      service: guest-score-service
+      dockerfile: services/guest-score/Dockerfile
+    secrets: inherit
+
   build-hotel:
     name: Build HotelService
     needs: [changes, ci]
@@ -291,6 +313,18 @@ jobs:
       service: guest-service
       values-file: services/guest/helm-values.yaml
       image: ${{ needs.build-guest.outputs.image }}
+      image-tag: ${{ github.sha }}
+    secrets: inherit
+
+  deploy-guest-score:
+    name: Deploy GuestScoreService
+    needs: [changes, build-guest-score]
+    if: always() && needs.changes.outputs.guest_score == 'true' && needs.build-guest-score.result == 'success'
+    uses: ./.github/workflows/reusable-deploy-service.yml
+    with:
+      service: guest-score-service
+      values-file: services/guest-score/helm-values.yaml
+      image: ${{ needs.build-guest-score.outputs.image }}
       image-tag: ${{ github.sha }}
     secrets: inherit
 

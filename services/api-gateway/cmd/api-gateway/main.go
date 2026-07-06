@@ -60,8 +60,9 @@ func main() {
 	router.Get("/signin-oidc", browser.Callback)
 	router.Get("/logout", browser.Logout)
 	gatewayproxy.RegisterRoutes(router, gatewayproxy.Targets{
-		HotelServiceURL:   cfg.HotelServiceURL,
-		BookingServiceURL: cfg.BookingServiceURL,
+		HotelServiceURL:      cfg.HotelServiceURL,
+		BookingServiceURL:    cfg.BookingServiceURL,
+		GuestScoreServiceURL: cfg.GuestScoreServiceURL,
 	}, gatewayauth.RequireUser(bearer, browser), gatewayauth.RequireRole("customer"))
 
 	srv := &http.Server{

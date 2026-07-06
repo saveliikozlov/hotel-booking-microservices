@@ -23,6 +23,9 @@ func TestLoadDefaultsPort(t *testing.T) {
 	if cfg.BookingServiceURL != "http://booking-service.team-04.svc.cluster.local" {
 		t.Fatalf("BookingServiceURL = %q", cfg.BookingServiceURL)
 	}
+	if cfg.GuestScoreServiceURL != "http://guest-score-service.team-04.svc.cluster.local" {
+		t.Fatalf("GuestScoreServiceURL = %q", cfg.GuestScoreServiceURL)
+	}
 	if cfg.OIDCIssuerURL != "https://keycloak.34.116.253.250.nip.io/realms/team-04" {
 		t.Fatalf("OIDCIssuerURL = %q", cfg.OIDCIssuerURL)
 	}
@@ -38,6 +41,7 @@ func TestLoadReadsEnv(t *testing.T) {
 	t.Setenv("PORT", "9000")
 	t.Setenv("HOTEL_SERVICE_URL", "http://hotel.internal")
 	t.Setenv("BOOKING_SERVICE_URL", "http://booking.internal")
+	t.Setenv("GUEST_SCORE_SERVICE_URL", "http://guest-score.internal")
 	t.Setenv("OIDC_ISSUER_URL", "https://issuer.example/realms/team-04")
 	t.Setenv("OIDC_AUDIENCE", "api-client")
 	t.Setenv("OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY", "true")
@@ -57,6 +61,9 @@ func TestLoadReadsEnv(t *testing.T) {
 	}
 	if cfg.BookingServiceURL != "http://booking.internal" {
 		t.Fatalf("BookingServiceURL = %q", cfg.BookingServiceURL)
+	}
+	if cfg.GuestScoreServiceURL != "http://guest-score.internal" {
+		t.Fatalf("GuestScoreServiceURL = %q", cfg.GuestScoreServiceURL)
 	}
 	if cfg.OIDCIssuerURL != "https://issuer.example/realms/team-04" {
 		t.Fatalf("OIDCIssuerURL = %q", cfg.OIDCIssuerURL)
