@@ -45,6 +45,8 @@ env:
     value: "team-04.guests.public.guests"
   - name: KAFKA_GUEST_GROUP
     value: "team-04-booking-guest-replica"
+  - name: GUEST_SCORE_SERVICE_URL
+    value: "http://guest-score-service.team-04.svc.cluster.local"
 envFromSecrets:
   - name: DATABASE_URL
     secretName: booking-db

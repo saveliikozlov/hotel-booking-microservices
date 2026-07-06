@@ -37,6 +37,18 @@ func TestLoadBookingKafkaGuestDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadBookingGuestScoreDefaults(t *testing.T) {
+	setBookingRequiredEnv(t)
+
+	cfg, err := config.LoadBooking()
+	if err != nil {
+		t.Fatalf("LoadBooking: %v", err)
+	}
+	if cfg.GuestScoreServiceURL != "http://guest-score-service.team-04.svc.cluster.local" {
+		t.Fatalf("GuestScoreServiceURL = %q", cfg.GuestScoreServiceURL)
+	}
+}
+
 func TestLoadBookingRabbitMQDefaults(t *testing.T) {
 	setBookingRequiredEnv(t)
 

@@ -72,7 +72,7 @@ func TestRegisterAuthenticatedRoutesAllowsAuthenticatedBookingAPI(t *testing.T) 
 
 func TestCreateRejectsMissingGuestsBeforeCallingDependencies(t *testing.T) {
 	fixedClk := clock.Clock(func() time.Time { return fixedNow })
-	router := NewRouter(app.NewService(&fakeStore{}, &fakeSagaRepo{}, nil, fixedClk, app.Metrics{}))
+	router := NewRouter(app.NewService(&fakeStore{}, &fakeSagaRepo{}, nil, nil, fixedClk, app.Metrics{}))
 
 	body := `{"roomId":"` + uuid.NewString() + `","guestIds":[],"checkInDate":"2099-06-01","checkOutDate":"2099-06-03"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/bookings", bytes.NewBufferString(body))

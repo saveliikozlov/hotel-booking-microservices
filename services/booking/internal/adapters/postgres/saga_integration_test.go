@@ -271,7 +271,7 @@ func TestForcedConfirmationFailureAtomicallyStartsCompensation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewMetrics: %v", err)
 	}
-	svc := app.NewService(repo, repo, unusedHotelClient{}, nil, m)
+	svc := app.NewService(repo, repo, unusedHotelClient{}, nil, nil, m)
 
 	created, err := repo.CreatePendingSaga(
 		ctx,
