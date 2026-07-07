@@ -55,6 +55,7 @@ spec:
   identities:
     - api-gateway.team-04.serviceaccount.identity.linkerd.cluster.local
     - booking-service.team-04.serviceaccount.identity.linkerd.cluster.local
+    - cloud-sql-proxy.team-04.serviceaccount.identity.linkerd.cluster.local
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy

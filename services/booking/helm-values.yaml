@@ -20,7 +20,7 @@ serviceAccountName: cloud-sql-proxy
 
 cloudSqlProxy:
   enabled: true
-  instanceConnectionName: "kse-distributed-systems-2026:europe-central2:kse-ds-postgres-team-04"
+  instanceConnectionName: "kse-distributed-systems-2026:europe-central2:kse-ds-postgres"
 
 env:
   - name: PORT

@@ -68,8 +68,18 @@ spec:
           image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.14.2
           args:
             - "--structured-logs"
+            - "--health-check"
+            - "--http-address=0.0.0.0"
+            - "--http-port=9801"
             - "--port=5432"
             - {{ .Values.cloudSqlProxy.instanceConnectionName | quote }}
+          startupProbe:
+            httpGet:
+              path: /startup
+              port: 9801
+            periodSeconds: 1
+            timeoutSeconds: 5
+            failureThreshold: 20
           securityContext:
             runAsNonRoot: true
           resources:
