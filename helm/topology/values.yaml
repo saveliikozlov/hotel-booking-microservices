@@ -9,4 +9,4 @@ rabbitmq:
   credentialsSecretName: rabbitmq-credentials
   usernameKey: username
   passwordKey: password
-  virtualHost: /
+  virtualHost: "/team-04"
