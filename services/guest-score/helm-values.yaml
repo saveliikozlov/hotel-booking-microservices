@@ -16,6 +16,8 @@ ingress:
 migrations:
   enabled: false
 
+serviceAccountName: guest-score-service
+
 env:
   - name: PORT
     value: "8080"

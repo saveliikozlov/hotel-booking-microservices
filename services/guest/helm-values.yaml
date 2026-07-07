@@ -16,6 +16,8 @@ ingress:
 migrations:
   enabled: true
 
+serviceAccountName: guest-service
+
 env:
   - name: PORT
     value: "5003"

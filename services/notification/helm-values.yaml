@@ -16,6 +16,8 @@ ingress:
 migrations:
   enabled: false
 
+serviceAccountName: notification-service
+
 env:
   - name: PORT
     value: "5004"

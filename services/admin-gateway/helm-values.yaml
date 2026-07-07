@@ -16,6 +16,8 @@ ingress:
 migrations:
   enabled: false
 
+serviceAccountName: admin-gateway
+
 env:
   - name: PORT
     value: "8080"

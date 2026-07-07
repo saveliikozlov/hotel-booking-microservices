@@ -16,6 +16,8 @@ ingress:
 migrations:
   enabled: true
 
+serviceAccountName: booking-service
+
 env:
   - name: PORT
     value: "5002"

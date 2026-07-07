@@ -13,6 +13,8 @@ ingress:
   host: hotel-team-04.34.116.253.250.nip.io
   ingressClassName: nginx
 
+serviceAccountName: hotel-service
+
 env:
   - name: PORT
     value: "5001"
