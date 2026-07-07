@@ -16,7 +16,11 @@ ingress:
 migrations:
   enabled: true
 
-serviceAccountName: booking-service
+serviceAccountName: cloud-sql-proxy
+
+cloudSqlProxy:
+  enabled: true
+  instanceConnectionName: "kse-distributed-systems-2026:europe-central2:kse-ds-postgres-team-04"
 
 env:
   - name: PORT
