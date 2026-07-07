@@ -1,0 +1,182 @@
+apiVersion: policy.linkerd.io/v1beta1
+kind: Server
+metadata:
+  name: booking-service
+  namespace: team-04
+spec:
+  podSelector:
+    matchLabels:
+      app: booking-service
+  port: 5002
+  proxyProtocol: HTTP/1
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: booking-service-clients
+  namespace: team-04
+spec:
+  identities:
+    - api-gateway.team-04.serviceaccount.identity.linkerd.cluster.local
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: booking-service-authz
+  namespace: team-04
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: booking-service
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: booking-service-clients
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: Server
+metadata:
+  name: guest-score-service
+  namespace: team-04
+spec:
+  podSelector:
+    matchLabels:
+      app: guest-score-service
+  port: 8080
+  proxyProtocol: HTTP/1
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: guest-score-service-clients
+  namespace: team-04
+spec:
+  identities:
+    - api-gateway.team-04.serviceaccount.identity.linkerd.cluster.local
+    - booking-service.team-04.serviceaccount.identity.linkerd.cluster.local
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: guest-score-service-authz
+  namespace: team-04
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: guest-score-service
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: guest-score-service-clients
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: Server
+metadata:
+  name: guest-service
+  namespace: team-04
+spec:
+  podSelector:
+    matchLabels:
+      app: guest-service
+  port: 5003
+  proxyProtocol: HTTP/1
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: guest-service-clients
+  namespace: team-04
+spec:
+  identities:
+    - guest-score-service.team-04.serviceaccount.identity.linkerd.cluster.local
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: guest-service-authz
+  namespace: team-04
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: guest-service
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: guest-service-clients
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: Server
+metadata:
+  name: analytics-service
+  namespace: team-04
+spec:
+  podSelector:
+    matchLabels:
+      app: analytics-service
+  port: 8080
+  proxyProtocol: HTTP/1
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: analytics-service-clients
+  namespace: team-04
+spec:
+  identities:
+    - admin-gateway.team-04.serviceaccount.identity.linkerd.cluster.local
+    - guest-score-service.team-04.serviceaccount.identity.linkerd.cluster.local
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: analytics-service-authz
+  namespace: team-04
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: analytics-service
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: analytics-service-clients
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: Server
+metadata:
+  name: hotel-service
+  namespace: team-04
+spec:
+  podSelector:
+    matchLabels:
+      app: hotel-service
+  port: 5001
+  proxyProtocol: HTTP/1
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: hotel-service-clients
+  namespace: team-04
+spec:
+  identities:
+    - api-gateway.team-04.serviceaccount.identity.linkerd.cluster.local
+    - admin-gateway.team-04.serviceaccount.identity.linkerd.cluster.local
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: hotel-service-authz
+  namespace: team-04
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: hotel-service
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: hotel-service-clients
