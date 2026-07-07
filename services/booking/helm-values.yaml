@@ -36,7 +36,7 @@ env:
   - name: RABBITMQ_PORT
     value: "5672"
   - name: RABBITMQ_VHOST
-    value: "/team-04"
+    value: '/team-04'
   - name: KAFKA_BROKERS
     value: "kafka.cdc.svc.cluster.local:9092"
   - name: KAFKA_GUEST_TOPIC

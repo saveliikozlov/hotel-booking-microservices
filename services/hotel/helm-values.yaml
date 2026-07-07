@@ -33,7 +33,7 @@ env:
   - name: RABBITMQ_PORT
     value: "5672"
   - name: RABBITMQ_VHOST
-    value: "/team-04"
+    value: '/team-04'
 
 envFromSecrets:
   - name: DATABASE_URL

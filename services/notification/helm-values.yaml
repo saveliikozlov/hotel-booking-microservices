@@ -26,7 +26,7 @@ env:
   - name: RABBITMQ_PORT
     value: "5672"
   - name: RABBITMQ_VHOST
-    value: "/team-04"
+    value: '/team-04'
   - name: NOTIFICATION_MAX_RETRIES
     value: "3"
   - name: OTEL_ENDPOINT
