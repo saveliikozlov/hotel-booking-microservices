@@ -73,9 +73,6 @@ spec:
             - "--http-port=9801"
             - "--port=5432"
             {{- if .Values.cloudSqlProxy.autoIamAuthn }}
-            # IAM database authentication: the proxy injects the Workload-Identity
-            # SA's OAuth token as the (auto-rotated) password, so the app connects
-            # as the IAM user with no password in its env.
             - "--auto-iam-authn"
             {{- end }}
             - {{ .Values.cloudSqlProxy.instanceConnectionName | quote }}
