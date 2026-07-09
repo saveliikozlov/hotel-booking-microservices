@@ -218,6 +218,8 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusPaymentRequired, "prepayment_required", "guest score requires prepayment")
 	case errors.Is(err, app.ErrGuestScoreDeclined):
 		httpjson.WriteError(w, http.StatusForbidden, "guest_score_declined", "guest score declined this booking")
+	case errors.Is(err, app.ErrGuestScoreUnavailable):
+		httpjson.WriteError(w, http.StatusServiceUnavailable, "guest_score_unavailable", "guest score service is unavailable")
 	case errors.Is(err, app.ErrRoomReplicaUnavailable):
 		httpjson.WriteError(w, http.StatusServiceUnavailable, "replica_unavailable", "room replica unavailable")
 	case errors.Is(err, app.ErrConflict):

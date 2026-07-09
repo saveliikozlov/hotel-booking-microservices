@@ -7,7 +7,6 @@ type Querier interface {
 	HotelCapacity(ctx context.Context) ([]HotelCapacity, error)
 	RoomPriceSummary(ctx context.Context) ([]RoomPriceSummary, error)
 	GuestsSummary(ctx context.Context) (GuestsSummary, error)
-	GuestBookingSummary(ctx context.Context, guestID string) (GuestBookingSummary, error)
 }
 
 type Service struct {
@@ -32,8 +31,4 @@ func (s *Service) RoomPriceSummary(ctx context.Context) ([]RoomPriceSummary, err
 
 func (s *Service) GuestsSummary(ctx context.Context) (GuestsSummary, error) {
 	return s.queries.GuestsSummary(ctx)
-}
-
-func (s *Service) GuestBookingSummary(ctx context.Context, guestID string) (GuestBookingSummary, error) {
-	return s.queries.GuestBookingSummary(ctx, guestID)
 }

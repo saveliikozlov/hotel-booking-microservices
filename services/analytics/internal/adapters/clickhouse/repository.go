@@ -3,7 +3,6 @@ package clickhouse
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/app"
 )
@@ -85,31 +84,4 @@ func (r *Repository) GuestsSummary(ctx context.Context) (app.GuestsSummary, erro
 		return app.GuestsSummary{}, fmt.Errorf("guests summary returned %d rows", len(rows))
 	}
 	return rows[0], nil
-}
-
-const guestBookingSummarySQL = `SELECT
-    %s AS guestId,
-    toInt64(countIf(b.status = 'Completed')) AS completedBookings,
-    toInt64(countIf(b.status IN ('Cancelled', 'Cancelling'))) AS cancelledBookings,
-    toInt64(countIf(b.created_at >= now('UTC') - INTERVAL 30 DAY)) AS recentBookings
-FROM booking_guests AS bg FINAL
-INNER JOIN bookings AS b FINAL ON b.id = bg.booking_id
-WHERE bg.guest_id = %s
-  AND bg.is_deleted = 'false'
-  AND b.is_deleted = 'false'`
-
-func (r *Repository) GuestBookingSummary(ctx context.Context, guestID string) (app.GuestBookingSummary, error) {
-	quotedGuestID := clickHouseString(guestID)
-	rows, err := query[app.GuestBookingSummary](ctx, r.client, fmt.Sprintf(guestBookingSummarySQL, quotedGuestID, quotedGuestID))
-	if err != nil {
-		return app.GuestBookingSummary{}, err
-	}
-	if len(rows) != 1 {
-		return app.GuestBookingSummary{}, fmt.Errorf("guest booking summary returned %d rows", len(rows))
-	}
-	return rows[0], nil
-}
-
-func clickHouseString(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }

@@ -8,8 +8,8 @@
     "username": "default",
     "password": "<CLICKHOUSE_PASSWORD>",
 
-    "topics": "team-04.hotel.public.hotels,team-04.hotel.public.rooms,team-04.guests.public.guests,team-04.booking.public.bookings,team-04.booking.public.booking_guests",
-    "topic2TableMap": "team-04.hotel.public.hotels=hotels,team-04.hotel.public.rooms=rooms,team-04.guests.public.guests=guests,team-04.booking.public.bookings=bookings,team-04.booking.public.booking_guests=booking_guests",
+    "topics": "team-04.hotel.public.hotels,team-04.hotel.public.rooms,team-04.guests.public.guests",
+    "topic2TableMap": "team-04.hotel.public.hotels=hotels,team-04.hotel.public.rooms=rooms,team-04.guests.public.guests=guests",
 
     "key.converter": "org.apache.kafka.connect.json.JsonConverter",
     "key.converter.schemas.enable": "false",

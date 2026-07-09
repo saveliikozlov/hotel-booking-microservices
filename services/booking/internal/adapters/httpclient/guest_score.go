@@ -26,17 +26,21 @@ func NewGuestScoreClient(baseURL string, timeout time.Duration) *GuestScoreClien
 }
 
 type evaluateRequest struct {
-	GuestID uuid.UUID `json:"guestId"`
+	GuestID    uuid.UUID `json:"guestId"`
+	RoomID     uuid.UUID `json:"roomId"`
+	GuestCount int       `json:"guestCount"`
+	Nights     int       `json:"nights"`
 }
 
 type evaluateResponse struct {
 	GuestID  uuid.UUID `json:"guestId"`
+	RoomID   uuid.UUID `json:"roomId"`
 	Score    int       `json:"score"`
 	Decision string    `json:"decision"`
 }
 
-func (c *GuestScoreClient) Evaluate(ctx context.Context, guestID uuid.UUID) (app.GuestScoreEvaluation, error) {
-	payload, err := json.Marshal(evaluateRequest{GuestID: guestID})
+func (c *GuestScoreClient) Evaluate(ctx context.Context, guestID, roomID uuid.UUID, guestCount, nights int) (app.GuestScoreEvaluation, error) {
+	payload, err := json.Marshal(evaluateRequest{GuestID: guestID, RoomID: roomID, GuestCount: guestCount, Nights: nights})
 	if err != nil {
 		return app.GuestScoreEvaluation{}, err
 	}

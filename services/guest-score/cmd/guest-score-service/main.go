@@ -32,8 +32,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	client := httpclient.New(cfg.GuestServiceURL, cfg.AnalyticsServiceURL, cfg.AnalyticsToken, cfg.RequestTimeout)
-	service := app.NewService(client, client)
+	client := httpclient.New(cfg.GuestServiceURL, cfg.HotelServiceURL, cfg.RequestTimeout)
+	service := app.NewService(client, client, time.Now)
 
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)

@@ -9,11 +9,10 @@ import (
 )
 
 type Config struct {
-	Port                string
-	GuestServiceURL     string
-	AnalyticsServiceURL string
-	AnalyticsToken      string
-	RequestTimeout      time.Duration
+	Port            string
+	GuestServiceURL string
+	HotelServiceURL string
+	RequestTimeout  time.Duration
 }
 
 func Load() (Config, error) {
@@ -22,17 +21,16 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg := Config{
-		Port:                getenv("PORT", "8080"),
-		GuestServiceURL:     strings.TrimRight(getenv("GUEST_SERVICE_URL", "http://guest-service.team-04.svc.cluster.local"), "/"),
-		AnalyticsServiceURL: strings.TrimRight(getenv("ANALYTICS_SERVICE_URL", "http://analytics-service.team-04.svc.cluster.local"), "/"),
-		AnalyticsToken:      os.Getenv("ANALYTICS_INTERNAL_TOKEN"),
-		RequestTimeout:      time.Duration(timeoutMS) * time.Millisecond,
+		Port:            getenv("PORT", "8080"),
+		GuestServiceURL: strings.TrimRight(getenv("GUEST_SERVICE_URL", "http://guest-service.team-04.svc.cluster.local"), "/"),
+		HotelServiceURL: strings.TrimRight(getenv("HOTEL_SERVICE_URL", "http://hotel-service.team-04.svc.cluster.local"), "/"),
+		RequestTimeout:  time.Duration(timeoutMS) * time.Millisecond,
 	}
 	if cfg.GuestServiceURL == "" {
 		return Config{}, fmt.Errorf("GUEST_SERVICE_URL is required")
 	}
-	if cfg.AnalyticsServiceURL == "" {
-		return Config{}, fmt.Errorf("ANALYTICS_SERVICE_URL is required")
+	if cfg.HotelServiceURL == "" {
+		return Config{}, fmt.Errorf("HOTEL_SERVICE_URL is required")
 	}
 	return cfg, nil
 }

@@ -23,12 +23,7 @@ env:
     value: "8080"
   - name: GUEST_SERVICE_URL
     value: "http://guest-service.team-04.svc.cluster.local"
-  - name: ANALYTICS_SERVICE_URL
-    value: "http://analytics-service.team-04.svc.cluster.local"
+  - name: HOTEL_SERVICE_URL
+    value: "http://hotel-service.team-04.svc.cluster.local"
   - name: REQUEST_TIMEOUT_MS
     value: "1500"
-
-envFromSecrets:
-  - name: ANALYTICS_INTERNAL_TOKEN
-    secretName: analytics-internal-token
-    secretKey: token

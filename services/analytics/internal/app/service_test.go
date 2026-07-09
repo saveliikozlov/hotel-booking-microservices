@@ -13,7 +13,6 @@ type fakeQuerier struct {
 	capacity   []app.HotelCapacity
 	roomPrices []app.RoomPriceSummary
 	guests     app.GuestsSummary
-	booking    app.GuestBookingSummary
 	err        error
 }
 
@@ -31,12 +30,6 @@ func (f fakeQuerier) RoomPriceSummary(context.Context) ([]app.RoomPriceSummary, 
 
 func (f fakeQuerier) GuestsSummary(context.Context) (app.GuestsSummary, error) {
 	return f.guests, f.err
-}
-
-func (f fakeQuerier) GuestBookingSummary(_ context.Context, guestID string) (app.GuestBookingSummary, error) {
-	result := f.booking
-	result.GuestID = guestID
-	return result, f.err
 }
 
 func TestServiceReturnsHotelsByCity(t *testing.T) {
@@ -91,20 +84,6 @@ func TestServiceReturnsGuestsSummary(t *testing.T) {
 	}
 }
 
-func TestServiceReturnsGuestBookingSummary(t *testing.T) {
-	want := app.GuestBookingSummary{CompletedBookings: 3, CancelledBookings: 1, RecentBookings: 1}
-	svc := app.NewService(fakeQuerier{booking: want})
-
-	got, err := svc.GuestBookingSummary(context.Background(), "guest-1")
-	if err != nil {
-		t.Fatalf("GuestBookingSummary: %v", err)
-	}
-	want.GuestID = "guest-1"
-	if got != want {
-		t.Fatalf("got %+v, want %+v", got, want)
-	}
-}
-
 func TestServicePropagatesError(t *testing.T) {
 	svc := app.NewService(fakeQuerier{err: errors.New("clickhouse down")})
 
@@ -119,8 +98,5 @@ func TestServicePropagatesError(t *testing.T) {
 	}
 	if _, err := svc.GuestsSummary(context.Background()); err == nil {
 		t.Fatal("GuestsSummary: expected error")
-	}
-	if _, err := svc.GuestBookingSummary(context.Background(), "guest-1"); err == nil {
-		t.Fatal("GuestBookingSummary: expected error")
 	}
 }

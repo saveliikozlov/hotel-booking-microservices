@@ -128,7 +128,6 @@ metadata:
 spec:
   identities:
     - admin-gateway.team-04.serviceaccount.identity.linkerd.cluster.local
-    - guest-score-service.team-04.serviceaccount.identity.linkerd.cluster.local
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
@@ -166,6 +165,7 @@ spec:
   identities:
     - api-gateway.team-04.serviceaccount.identity.linkerd.cluster.local
     - admin-gateway.team-04.serviceaccount.identity.linkerd.cluster.local
+    - guest-score-service.team-04.serviceaccount.identity.linkerd.cluster.local
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy

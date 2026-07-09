@@ -26,6 +26,7 @@ var (
 	ErrUnauthenticated        = errors.New("authentication is required")
 	ErrPrepaymentRequired     = errors.New("prepayment required")
 	ErrGuestScoreDeclined     = errors.New("guest score declined")
+	ErrGuestScoreUnavailable  = errors.New("guest score unavailable")
 )
 
 type Store interface {
@@ -45,7 +46,7 @@ type RoomReader interface {
 }
 
 type GuestScoreEvaluator interface {
-	Evaluate(ctx context.Context, guestID uuid.UUID) (GuestScoreEvaluation, error)
+	Evaluate(ctx context.Context, guestID, roomID uuid.UUID, guestCount, nights int) (GuestScoreEvaluation, error)
 }
 
 type GuestScoreEvaluation struct {
@@ -130,11 +131,12 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 		correlation.Logger(ctx).WarnContext(ctx, "guest capacity exceeded", "room_id", args.RoomID.String(), "guest_count", len(args.GuestIDs), "max_guests", room.MaxGuests)
 		return Booking{}, ErrGuestCapacityExceeded
 	}
+	nights := daterange.Nights(checkIn, checkOut)
 	if s.guestScoreEvaluator != nil {
-		evaluation, err := s.guestScoreEvaluator.Evaluate(ctx, args.GuestIDs[0])
+		evaluation, err := s.guestScoreEvaluator.Evaluate(ctx, args.GuestIDs[0], args.RoomID, len(args.GuestIDs), nights)
 		if err != nil {
 			correlation.Logger(ctx).WarnContext(ctx, "guest score unavailable", "guest_id", args.GuestIDs[0].String(), "error", err)
-			return Booking{}, ErrPrepaymentRequired
+			return Booking{}, errors.Join(ErrGuestScoreUnavailable, err)
 		}
 		switch evaluation.Decision {
 		case "approved":
@@ -146,7 +148,7 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 			return Booking{}, ErrGuestScoreDeclined
 		}
 	}
-	total := TotalPriceCents(room.PricePerNightCents, daterange.Nights(checkIn, checkOut))
+	total := TotalPriceCents(room.PricePerNightCents, nights)
 	booking, err := s.repo.CreatePendingSaga(ctx, ownerSubject, args.RoomID, checkIn, checkOut, total, args.GuestIDs, args.ForceConfirmationFailure, now)
 	if err != nil {
 		correlation.Logger(ctx).ErrorContext(ctx, "create booking failed", "room_id", args.RoomID.String(), "error", err)

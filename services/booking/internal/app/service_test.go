@@ -108,6 +108,9 @@ func TestServiceCreateEvaluatesGuestScoreBeforeSaga(t *testing.T) {
 	if evaluator.guestID != guestID {
 		t.Fatalf("evaluated guest = %s, want %s", evaluator.guestID, guestID)
 	}
+	if evaluator.roomID != roomID || evaluator.guestCount != 1 || evaluator.nights != 2 {
+		t.Fatalf("evaluation args room=%s guests=%d nights=%d", evaluator.roomID, evaluator.guestCount, evaluator.nights)
+	}
 	if len(repo.createdGuestIDs) != 1 {
 		t.Fatal("booking saga was not created after approved score")
 	}
@@ -134,6 +137,54 @@ func TestServiceCreateStopsWhenGuestScoreRequiresPrepayment(t *testing.T) {
 	}
 	if len(repo.createdGuestIDs) != 0 {
 		t.Fatal("booking saga should not be created when prepayment is required")
+	}
+}
+
+func TestServiceCreateStopsWhenGuestScoreDeclines(t *testing.T) {
+	roomID := uuid.New()
+	guestID := uuid.New()
+	repo := &fakeBookingCreator{}
+	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 2}}
+	evaluator := &fakeGuestScoreEvaluator{evaluation: GuestScoreEvaluation{GuestID: guestID, Score: 35, Decision: "declined"}}
+	m, _ := NewMetrics()
+	svc := NewService(repo, &fakeSagaRepo{}, hotel, evaluator, fixedClock, m)
+
+	_, err := svc.Create(principalContext("alice-sub"), CreateBookingArgs{
+		RoomID:       roomID,
+		GuestIDs:     []uuid.UUID{guestID},
+		CheckInDate:  "2099-06-01",
+		CheckOutDate: "2099-06-03",
+	})
+
+	if !errors.Is(err, ErrGuestScoreDeclined) {
+		t.Fatalf("error = %v, want ErrGuestScoreDeclined", err)
+	}
+	if len(repo.createdGuestIDs) != 0 {
+		t.Fatal("booking saga should not be created when guest score declines")
+	}
+}
+
+func TestServiceCreateReturnsUnavailableWhenGuestScoreFails(t *testing.T) {
+	roomID := uuid.New()
+	guestID := uuid.New()
+	repo := &fakeBookingCreator{}
+	hotel := fakeHotelClient{room: RoomDetails{ID: roomID, PricePerNightCents: 10000, MaxGuests: 2}}
+	evaluator := &fakeGuestScoreEvaluator{err: errors.New("guest score unavailable")}
+	m, _ := NewMetrics()
+	svc := NewService(repo, &fakeSagaRepo{}, hotel, evaluator, fixedClock, m)
+
+	_, err := svc.Create(principalContext("alice-sub"), CreateBookingArgs{
+		RoomID:       roomID,
+		GuestIDs:     []uuid.UUID{guestID},
+		CheckInDate:  "2099-06-01",
+		CheckOutDate: "2099-06-03",
+	})
+
+	if !errors.Is(err, ErrGuestScoreUnavailable) {
+		t.Fatalf("error = %v, want ErrGuestScoreUnavailable", err)
+	}
+	if len(repo.createdGuestIDs) != 0 {
+		t.Fatal("booking saga should not be created when guest score is unavailable")
 	}
 }
 
@@ -447,11 +498,17 @@ func (f fakeHotelClient) GetRoom(context.Context, uuid.UUID) (RoomDetails, error
 type fakeGuestScoreEvaluator struct {
 	evaluation GuestScoreEvaluation
 	guestID    uuid.UUID
+	roomID     uuid.UUID
+	guestCount int
+	nights     int
 	err        error
 }
 
-func (f *fakeGuestScoreEvaluator) Evaluate(_ context.Context, guestID uuid.UUID) (GuestScoreEvaluation, error) {
+func (f *fakeGuestScoreEvaluator) Evaluate(_ context.Context, guestID, roomID uuid.UUID, guestCount, nights int) (GuestScoreEvaluation, error) {
 	f.guestID = guestID
+	f.roomID = roomID
+	f.guestCount = guestCount
+	f.nights = nights
 	return f.evaluation, f.err
 }
 

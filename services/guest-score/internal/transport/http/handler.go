@@ -12,7 +12,7 @@ import (
 )
 
 type Service interface {
-	Evaluate(ctx context.Context, guestID uuid.UUID) (app.Evaluation, error)
+	Evaluate(ctx context.Context, req app.EvaluationRequest) (app.Evaluation, error)
 }
 
 type Handler struct {
@@ -33,10 +33,27 @@ func (h *Handler) Evaluate(w http.ResponseWriter, r *http.Request) {
 		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "guestId is required")
 		return
 	}
-	result, err := h.service.Evaluate(r.Context(), req.GuestID)
+	if req.RoomID == uuid.Nil {
+		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "roomId is required")
+		return
+	}
+	if req.GuestCount <= 0 {
+		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "guestCount must be positive")
+		return
+	}
+	if req.Nights <= 0 {
+		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "nights must be positive")
+		return
+	}
+	result, err := h.service.Evaluate(r.Context(), app.EvaluationRequest{
+		GuestID:    req.GuestID,
+		RoomID:     req.RoomID,
+		GuestCount: req.GuestCount,
+		Nights:     req.Nights,
+	})
 	if err != nil {
 		if errors.Is(err, app.ErrSignalUnavailable) {
-			httpjson.WriteJSON(w, http.StatusOK, result)
+			httpjson.WriteError(w, http.StatusServiceUnavailable, "guest_score_unavailable", "guest score service is unavailable")
 			return
 		}
 		slog.ErrorContext(r.Context(), "guest score evaluation failed", "error", err)

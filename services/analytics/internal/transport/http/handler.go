@@ -14,7 +14,6 @@ type AnalyticsService interface {
 	HotelCapacity(ctx context.Context) ([]app.HotelCapacity, error)
 	RoomPriceSummary(ctx context.Context) ([]app.RoomPriceSummary, error)
 	GuestsSummary(ctx context.Context) (app.GuestsSummary, error)
-	GuestBookingSummary(ctx context.Context, guestID string) (app.GuestBookingSummary, error)
 }
 
 type Handler struct {
@@ -59,21 +58,6 @@ func (h *Handler) GuestsSummary(w http.ResponseWriter, r *http.Request) {
 	summary, err := h.service.GuestsSummary(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "guests-summary query failed", "error", err)
-		httpjson.WriteError(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics store is unavailable")
-		return
-	}
-	httpjson.WriteJSON(w, http.StatusOK, summary)
-}
-
-func (h *Handler) GuestBookingSummary(w http.ResponseWriter, r *http.Request) {
-	guestID := r.URL.Query().Get("guestId")
-	if guestID == "" {
-		httpjson.WriteError(w, http.StatusBadRequest, "validation_error", "guestId is required")
-		return
-	}
-	summary, err := h.service.GuestBookingSummary(r.Context(), guestID)
-	if err != nil {
-		slog.ErrorContext(r.Context(), "guest-booking-summary query failed", "error", err)
 		httpjson.WriteError(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics store is unavailable")
 		return
 	}
