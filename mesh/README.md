@@ -24,13 +24,17 @@ GuestService for account age and HotelService for room risk data.
 | Callee                | Allowed caller identities                             |
 |-----------------------|-------------------------------------------------------|
 | `booking-service`     | `api-gateway`                                         |
-| `guest-score-service` | `api-gateway`, `booking-service`, `cloud-sql-proxy`   |
+| `guest-score-service` | `api-gateway`, `cloud-sql-proxy`                      |
 | `guest-service`       | `guest-score-service`                                 |
 | `analytics-service`   | `admin-gateway`                                       |
 | `hotel-service`       | `api-gateway`, `admin-gateway`, `guest-score-service` |
 
-The `cloud-sql-proxy` identity is present because the booking workload runs under
-that Kubernetes ServiceAccount after the Cloud SQL proxy ambassador change.
+`booking-service` calls `guest-score-service` under the mesh identity
+`cloud-sql-proxy`, not `booking-service`: the Workload Identity binding for the
+Cloud SQL proxy ambassador lives on the `cloud-sql-proxy` ServiceAccount,
+which is a shared cluster resource we cannot re-annotate. No other workload uses
+that ServiceAccount, so the booking identity stays unique and least privilege
+between services still holds.
 
 ## Policy Files
 

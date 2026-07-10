@@ -54,7 +54,10 @@ metadata:
 spec:
   identities:
     - api-gateway.team-04.serviceaccount.identity.linkerd.cluster.local
-    - booking-service.team-04.serviceaccount.identity.linkerd.cluster.local
+    # booking-service runs under the cloud-sql-proxy SA: the Workload
+    # Identity binding for the Cloud SQL sidecar lives on that SA and we cannot
+    # re-annotate shared cluster resources. Its mesh identity is therefore
+    # cloud-sql-proxy, not booking-service.
     - cloud-sql-proxy.team-04.serviceaccount.identity.linkerd.cluster.local
 ---
 apiVersion: policy.linkerd.io/v1alpha1
