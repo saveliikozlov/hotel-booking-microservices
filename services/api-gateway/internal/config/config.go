@@ -9,6 +9,7 @@ import (
 
 type Config struct {
 	Port                              string
+	ManagementPort                    string
 	HotelServiceURL                   string
 	BookingServiceURL                 string
 	GuestScoreServiceURL              string
@@ -28,6 +29,7 @@ func Load() (Config, error) {
 
 	return Config{
 		Port:                              getenv("PORT", "8080"),
+		ManagementPort:                    getenv("MANAGEMENT_PORT", "8081"),
 		HotelServiceURL:                   getenv("HOTEL_SERVICE_URL", "http://hotel-service.team-04.svc.cluster.local"),
 		BookingServiceURL:                 getenv("BOOKING_SERVICE_URL", "http://booking-service.team-04.svc.cluster.local"),
 		GuestScoreServiceURL:              getenv("GUEST_SCORE_SERVICE_URL", "http://guest-score-service.team-04.svc.cluster.local"),
@@ -43,6 +45,8 @@ func Load() (Config, error) {
 func (c Config) Addr() string {
 	return fmt.Sprintf(":%s", c.Port)
 }
+
+func (c Config) ManagementAddr() string { return fmt.Sprintf(":%s", c.ManagementPort) }
 
 func (c Config) RedirectURL() string {
 	return strings.TrimRight(c.GatewayBaseURL, "/") + "/signin-oidc"

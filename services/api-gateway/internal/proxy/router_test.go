@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	gatewayproxy "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/proxy"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -83,13 +82,12 @@ func TestRegisterRoutesReturnsNotFoundForUnknownRoute(t *testing.T) {
 	}
 }
 
-func TestRegisterRoutesLeavesHealthRoutesPublic(t *testing.T) {
+func TestRegisterRoutesDoNotExposeLegacyHealthRoutes(t *testing.T) {
 	hotel := upstreamServer(t, "hotel")
 	booking := upstreamServer(t, "booking")
 	guestScore := upstreamServer(t, "guest-score")
 
 	router := chi.NewRouter()
-	health.RegisterLiveness(router)
 	gatewayproxy.RegisterRoutes(router, gatewayproxy.Targets{
 		HotelServiceURL:      hotel.URL,
 		BookingServiceURL:    booking.URL,
@@ -106,8 +104,8 @@ func TestRegisterRoutesLeavesHealthRoutesPublic(t *testing.T) {
 
 		router.ServeHTTP(rec, req)
 
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s = %d, want 200; body = %s", path, rec.Code, rec.Body.String())
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s = %d, want 404; body = %s", path, rec.Code, rec.Body.String())
 		}
 	}
 }

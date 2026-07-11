@@ -53,7 +53,6 @@ func main() {
 	}
 
 	router := chi.NewRouter()
-	health.RegisterLiveness(router)
 	router.Get("/login", func(w http.ResponseWriter, r *http.Request) {
 		browser.Challenge(w, r, "/")
 	})
@@ -73,12 +72,24 @@ func main() {
 		WriteTimeout:      20 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+	managementSrv := &http.Server{
+		Addr:              cfg.ManagementAddr(),
+		Handler:           health.NewHandler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 
 	go func() {
 		logger.Info("api-gateway listening", "addr", cfg.Addr())
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server error", "error", err)
 			os.Exit(1)
+		}
+	}()
+	go func() {
+		logger.Info("api-gateway management listening", "addr", cfg.ManagementAddr())
+		if err := managementSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("management server error", "error", err)
+			stop()
 		}
 	}()
 
@@ -88,5 +99,8 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("shutdown error", "error", err)
+	}
+	if err := managementSrv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("management shutdown error", "error", err)
 	}
 }

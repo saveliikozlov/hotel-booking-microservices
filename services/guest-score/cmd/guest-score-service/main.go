@@ -37,12 +37,16 @@ func main() {
 
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
-	health.RegisterLiveness(router)
 	transport.RegisterRoutes(router, transport.NewHandler(service))
 
 	server := &http.Server{
 		Addr:              cfg.Addr(),
 		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	managementServer := &http.Server{
+		Addr:              cfg.ManagementAddr(),
+		Handler:           health.NewHandler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -53,11 +57,21 @@ func main() {
 			stop()
 		}
 	}()
+	go func() {
+		slog.Info("guest score management listening", "addr", cfg.ManagementAddr())
+		if err := managementServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("management server failed", "error", err)
+			stop()
+		}
+	}()
 
 	<-ctx.Done()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		slog.Error("http server shutdown failed", "error", err)
+	}
+	if err := managementServer.Shutdown(shutdownCtx); err != nil {
+		slog.Error("management server shutdown failed", "error", err)
 	}
 }

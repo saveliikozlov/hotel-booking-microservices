@@ -17,6 +17,9 @@ func TestLoadDefaultsAdminGateway(t *testing.T) {
 	if cfg.Addr() != ":8080" {
 		t.Fatalf("Addr = %q, want :8080", cfg.Addr())
 	}
+	if cfg.ManagementAddr() != ":8081" {
+		t.Fatalf("ManagementAddr = %q, want :8081", cfg.ManagementAddr())
+	}
 	if cfg.AnalyticsServiceURL != "http://analytics-service.team-04.svc.cluster.local" {
 		t.Fatalf("AnalyticsServiceURL = %q", cfg.AnalyticsServiceURL)
 	}
@@ -42,6 +45,7 @@ func TestLoadDefaultsAdminGateway(t *testing.T) {
 
 func TestLoadReadsAdminGatewayEnv(t *testing.T) {
 	t.Setenv("PORT", "9000")
+	t.Setenv("MANAGEMENT_PORT", "9001")
 	t.Setenv("ANALYTICS_SERVICE_URL", "http://analytics.internal")
 	t.Setenv("HOTEL_SERVICE_URL", "http://hotel.internal")
 	t.Setenv("OIDC_ISSUER_URL", "https://issuer.example/realms/team-04")
@@ -57,6 +61,9 @@ func TestLoadReadsAdminGatewayEnv(t *testing.T) {
 	}
 	if cfg.Port != "9000" || cfg.Addr() != ":9000" {
 		t.Fatalf("port config = %q/%q, want 9000/:9000", cfg.Port, cfg.Addr())
+	}
+	if cfg.ManagementAddr() != ":9001" {
+		t.Fatalf("ManagementAddr = %q, want :9001", cfg.ManagementAddr())
 	}
 	if cfg.AnalyticsServiceURL != "http://analytics.internal" {
 		t.Fatalf("AnalyticsServiceURL = %q", cfg.AnalyticsServiceURL)

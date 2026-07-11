@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	adminproxy "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/admin-gateway/internal/proxy"
-	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -77,12 +76,11 @@ func TestRegisterRoutesReturnsNotFoundForUnknownAdminRoute(t *testing.T) {
 	}
 }
 
-func TestRegisterRoutesLeavesHealthRoutesPublic(t *testing.T) {
+func TestRegisterRoutesDoNotExposeLegacyHealthRoutes(t *testing.T) {
 	analytics := upstreamServer(t, "analytics")
 	hotel := upstreamServer(t, "hotel")
 
 	router := chi.NewRouter()
-	health.RegisterLiveness(router)
 	adminproxy.RegisterRoutes(router, adminproxy.Targets{
 		AnalyticsServiceURL: analytics.URL,
 		HotelServiceURL:     hotel.URL,
@@ -98,8 +96,8 @@ func TestRegisterRoutesLeavesHealthRoutesPublic(t *testing.T) {
 
 		router.ServeHTTP(rec, req)
 
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s = %d, want 200; body = %s", path, rec.Code, rec.Body.String())
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s = %d, want 404; body = %s", path, rec.Code, rec.Body.String())
 		}
 	}
 }

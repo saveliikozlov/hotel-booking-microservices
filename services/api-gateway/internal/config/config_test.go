@@ -17,6 +17,9 @@ func TestLoadDefaultsPort(t *testing.T) {
 	if cfg.Addr() != ":8080" {
 		t.Fatalf("Addr = %q, want :8080", cfg.Addr())
 	}
+	if cfg.ManagementAddr() != ":8081" {
+		t.Fatalf("ManagementAddr = %q, want :8081", cfg.ManagementAddr())
+	}
 	if cfg.HotelServiceURL != "http://hotel-service.team-04.svc.cluster.local" {
 		t.Fatalf("HotelServiceURL = %q", cfg.HotelServiceURL)
 	}
@@ -39,6 +42,7 @@ func TestLoadDefaultsPort(t *testing.T) {
 
 func TestLoadReadsEnv(t *testing.T) {
 	t.Setenv("PORT", "9000")
+	t.Setenv("MANAGEMENT_PORT", "9001")
 	t.Setenv("HOTEL_SERVICE_URL", "http://hotel.internal")
 	t.Setenv("BOOKING_SERVICE_URL", "http://booking.internal")
 	t.Setenv("GUEST_SCORE_SERVICE_URL", "http://guest-score.internal")
@@ -55,6 +59,9 @@ func TestLoadReadsEnv(t *testing.T) {
 	}
 	if cfg.Addr() != ":9000" {
 		t.Fatalf("Addr = %q, want :9000", cfg.Addr())
+	}
+	if cfg.ManagementAddr() != ":9001" {
+		t.Fatalf("ManagementAddr = %q, want :9001", cfg.ManagementAddr())
 	}
 	if cfg.HotelServiceURL != "http://hotel.internal" {
 		t.Fatalf("HotelServiceURL = %q", cfg.HotelServiceURL)

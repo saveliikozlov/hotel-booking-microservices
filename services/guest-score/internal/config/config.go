@@ -10,6 +10,7 @@ import (
 
 type Config struct {
 	Port            string
+	ManagementPort  string
 	GuestServiceURL string
 	HotelServiceURL string
 	RequestTimeout  time.Duration
@@ -22,6 +23,7 @@ func Load() (Config, error) {
 	}
 	cfg := Config{
 		Port:            getenv("PORT", "8080"),
+		ManagementPort:  getenv("MANAGEMENT_PORT", "8081"),
 		GuestServiceURL: strings.TrimRight(getenv("GUEST_SERVICE_URL", "http://guest-service.team-04.svc.cluster.local"), "/"),
 		HotelServiceURL: strings.TrimRight(getenv("HOTEL_SERVICE_URL", "http://hotel-service.team-04.svc.cluster.local"), "/"),
 		RequestTimeout:  time.Duration(timeoutMS) * time.Millisecond,
@@ -36,6 +38,8 @@ func Load() (Config, error) {
 }
 
 func (c Config) Addr() string { return fmt.Sprintf(":%s", c.Port) }
+
+func (c Config) ManagementAddr() string { return fmt.Sprintf(":%s", c.ManagementPort) }
 
 func getenv(key, fallback string) string {
 	if value := os.Getenv(key); value != "" {
