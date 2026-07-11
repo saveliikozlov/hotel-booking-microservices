@@ -2,6 +2,7 @@ package rabbitmq
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -30,7 +31,7 @@ func (c *readinessChecker) Check(ctx context.Context) error {
 		return err
 	}
 	if c.isClosed() {
-		return fmt.Errorf("RabbitMQ connection is closed")
+		return errors.New("rabbitmq connection is closed")
 	}
 	channel, err := c.openChannel()
 	if err != nil {

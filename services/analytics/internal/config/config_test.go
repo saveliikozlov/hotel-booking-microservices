@@ -26,10 +26,14 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Addr() != ":8080" {
 		t.Errorf("Addr = %q", cfg.Addr())
 	}
+	if cfg.ManagementAddr() != ":8081" {
+		t.Errorf("ManagementAddr = %q, want :8081", cfg.ManagementAddr())
+	}
 }
 
 func TestLoadReadsEnv(t *testing.T) {
 	t.Setenv("PORT", "9000")
+	t.Setenv("MANAGEMENT_PORT", "9001")
 	t.Setenv("CLICKHOUSE_URL", "http://clickhouse:8123")
 	t.Setenv("CLICKHOUSE_DATABASE", "team_07")
 	t.Setenv("CLICKHOUSE_USER", "reader")
@@ -43,6 +47,9 @@ func TestLoadReadsEnv(t *testing.T) {
 		cfg.ClickHouseDatabase != "team_07" || cfg.ClickHouseUser != "reader" ||
 		cfg.ClickHousePassword != "secret" {
 		t.Errorf("config not read from env: %+v", cfg)
+	}
+	if cfg.ManagementAddr() != ":9001" {
+		t.Errorf("ManagementAddr = %q, want :9001", cfg.ManagementAddr())
 	}
 }
 
