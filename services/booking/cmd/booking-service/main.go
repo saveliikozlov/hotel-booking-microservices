@@ -255,7 +255,7 @@ func main() {
 	}
 	managementSrv := &http.Server{
 		Addr:              cfg.ManagementAddr(),
-		Handler:           health.NewHandler(health.CheckFunc(pool.Ping)),
+		Handler:           newPostgresManagementHandler(pool),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -289,6 +289,14 @@ func main() {
 	for _, done := range projectorDone {
 		<-done
 	}
+}
+
+type postgresPinger interface {
+	Ping(context.Context) error
+}
+
+func newPostgresManagementHandler(pinger postgresPinger) http.Handler {
+	return health.NewHandler(health.CheckFunc(pinger.Ping))
 }
 
 func startCDCConsumer(ctx context.Context, replica string, consumer *sharedcdc.Consumer) <-chan struct{} {
