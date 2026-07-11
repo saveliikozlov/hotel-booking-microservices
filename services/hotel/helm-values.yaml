@@ -13,6 +13,8 @@ ingress:
   host: hotel-team-04.34.116.253.250.nip.io
   ingressClassName: nginx
 
+serviceAccountName: hotel-service
+
 env:
   - name: PORT
     value: "5001"
@@ -30,14 +32,16 @@ env:
     value: "rabbitmq.messaging.svc.cluster.local"
   - name: RABBITMQ_PORT
     value: "5672"
-  - name: RABBITMQ_USER
-    value: "admin"
-  - name: RABBITMQ_PASSWORD
-    value: "changeme"
   - name: RABBITMQ_VHOST
-    value: "/"
+    value: '/team-04'
 
 envFromSecrets:
   - name: DATABASE_URL
     secretName: hotel-db
     secretKey: database-url
+  - name: RABBITMQ_USER
+    secretName: hotel-rabbitmq
+    secretKey: username
+  - name: RABBITMQ_PASSWORD
+    secretName: hotel-rabbitmq
+    secretKey: password

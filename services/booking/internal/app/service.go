@@ -24,6 +24,9 @@ var (
 	ErrReferenced             = errors.New("record is referenced")
 	ErrForbidden              = errors.New("forbidden")
 	ErrUnauthenticated        = errors.New("authentication is required")
+	ErrPrepaymentRequired     = errors.New("prepayment required")
+	ErrGuestScoreDeclined     = errors.New("guest score declined")
+	ErrGuestScoreUnavailable  = errors.New("guest score unavailable")
 )
 
 type Store interface {
@@ -42,19 +45,30 @@ type RoomReader interface {
 	GetRoom(ctx context.Context, id uuid.UUID) (RoomDetails, error)
 }
 
-type Service struct {
-	repo       Store
-	sagas      SagaRepository
-	roomReader RoomReader
-	clock      clock.Clock
-	metrics    Metrics
+type GuestScoreEvaluator interface {
+	Evaluate(ctx context.Context, guestID, roomID uuid.UUID, guestCount, nights int) (GuestScoreEvaluation, error)
 }
 
-func NewService(repo Store, sagas SagaRepository, roomReader RoomReader, clk clock.Clock, m Metrics) *Service {
+type GuestScoreEvaluation struct {
+	GuestID  uuid.UUID
+	Score    int
+	Decision string
+}
+
+type Service struct {
+	repo                Store
+	sagas               SagaRepository
+	roomReader          RoomReader
+	guestScoreEvaluator GuestScoreEvaluator
+	clock               clock.Clock
+	metrics             Metrics
+}
+
+func NewService(repo Store, sagas SagaRepository, roomReader RoomReader, guestScoreEvaluator GuestScoreEvaluator, clk clock.Clock, m Metrics) *Service {
 	if clk == nil {
 		clk = clock.System()
 	}
-	return &Service{repo: repo, sagas: sagas, roomReader: roomReader, clock: clk, metrics: m}
+	return &Service{repo: repo, sagas: sagas, roomReader: roomReader, guestScoreEvaluator: guestScoreEvaluator, clock: clk, metrics: m}
 }
 
 func (s *Service) List(ctx context.Context, page pagination.Page) ([]Booking, error) {
@@ -117,7 +131,24 @@ func (s *Service) Create(ctx context.Context, args CreateBookingArgs) (Booking, 
 		correlation.Logger(ctx).WarnContext(ctx, "guest capacity exceeded", "room_id", args.RoomID.String(), "guest_count", len(args.GuestIDs), "max_guests", room.MaxGuests)
 		return Booking{}, ErrGuestCapacityExceeded
 	}
-	total := TotalPriceCents(room.PricePerNightCents, daterange.Nights(checkIn, checkOut))
+	nights := daterange.Nights(checkIn, checkOut)
+	if s.guestScoreEvaluator != nil {
+		evaluation, err := s.guestScoreEvaluator.Evaluate(ctx, args.GuestIDs[0], args.RoomID, len(args.GuestIDs), nights)
+		if err != nil {
+			correlation.Logger(ctx).WarnContext(ctx, "guest score unavailable", "guest_id", args.GuestIDs[0].String(), "error", err)
+			return Booking{}, errors.Join(ErrGuestScoreUnavailable, err)
+		}
+		switch evaluation.Decision {
+		case "approved":
+		case "prepayment_required":
+			correlation.Logger(ctx).InfoContext(ctx, "guest score requires prepayment", "guest_id", args.GuestIDs[0].String(), "score", evaluation.Score)
+			return Booking{}, ErrPrepaymentRequired
+		default:
+			correlation.Logger(ctx).InfoContext(ctx, "guest score declined booking", "guest_id", args.GuestIDs[0].String(), "score", evaluation.Score, "decision", evaluation.Decision)
+			return Booking{}, ErrGuestScoreDeclined
+		}
+	}
+	total := TotalPriceCents(room.PricePerNightCents, nights)
 	booking, err := s.repo.CreatePendingSaga(ctx, ownerSubject, args.RoomID, checkIn, checkOut, total, args.GuestIDs, args.ForceConfirmationFailure, now)
 	if err != nil {
 		correlation.Logger(ctx).ErrorContext(ctx, "create booking failed", "room_id", args.RoomID.String(), "error", err)

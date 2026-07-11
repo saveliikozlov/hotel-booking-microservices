@@ -14,6 +14,7 @@ import (
 
 	_ "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/docs/booking"
 	cdcadapter "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/cdc"
+	httpclientadapter "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/httpclient"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/postgres"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/adapters/rabbitmq"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/booking/internal/app"
@@ -176,7 +177,8 @@ func main() {
 	outboxPublisher := rabbitmq.NewPublisher(rabbitConn)
 	outboxDone := outbox.StartPublisher(ctx, repo, outboxPublisher, metrics, 5*time.Second, 10)
 
-	service := app.NewService(repo, repo, postgres.NewReplicaRoomReader(pool), clock.System(), metrics)
+	guestScoreClient := httpclientadapter.NewGuestScoreClient(cfg.GuestScoreServiceURL, 1500*time.Millisecond)
+	service := app.NewService(repo, repo, postgres.NewReplicaRoomReader(pool), guestScoreClient, clock.System(), metrics)
 	bearer, err := gatewayauth.NewBearerAuthenticator(ctx, gatewayauth.Config{
 		IssuerURL:                     cfg.OIDCIssuerURL,
 		Audience:                      cfg.OIDCAudience,

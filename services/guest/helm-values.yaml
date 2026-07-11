@@ -16,6 +16,8 @@ ingress:
 migrations:
   enabled: true
 
+serviceAccountName: guest-service
+
 env:
   - name: PORT
     value: "5003"
@@ -33,14 +35,16 @@ env:
     value: "rabbitmq.messaging.svc.cluster.local"
   - name: RABBITMQ_PORT
     value: "5672"
-  - name: RABBITMQ_USER
-    value: "admin"
-  - name: RABBITMQ_PASSWORD
-    value: "changeme"
   - name: RABBITMQ_VHOST
-    value: "/"
+    value: '/team-04'
 
 envFromSecrets:
   - name: DATABASE_URL
     secretName: guest-db
     secretKey: database-url
+  - name: RABBITMQ_USER
+    secretName: guest-rabbitmq
+    secretKey: username
+  - name: RABBITMQ_PASSWORD
+    secretName: guest-rabbitmq
+    secretKey: password

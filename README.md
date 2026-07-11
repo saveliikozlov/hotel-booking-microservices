@@ -253,10 +253,17 @@ and advances the state machine from reply events. GuestService validates guests
 from its own database, HotelService reserves or releases rooms in its own
 database, and NotificationService performs the post-confirmation action.
 
-BookingService no longer reads HotelService synchronously. Debezium streams room
-and guest changes through Kafka, and BookingService projects them into its own
-`room_replica` and `guest_replica` tables. Saga steps also avoid synchronous peer
-reads; commands carry the data each participant needs.
+BookingService no longer reads HotelService synchronously for authoritative
+booking price and capacity checks. Debezium streams room and guest changes
+through Kafka, and BookingService projects them into its own `room_replica` and
+`guest_replica` tables. Saga steps also avoid synchronous peer reads; commands
+carry the data each participant needs.
+
+Assignment 8 adds one deliberate synchronous decision point before the saga:
+BookingService calls GuestScoreService, and GuestScoreService fans out in
+parallel to GuestService and HotelService to compute an account-age and room-risk
+score. Approved bookings continue into the saga. Prepayment-required or declined
+bookings stop before any booking row or room reservation is created.
 
 Room reads are eventually consistent. During cold start, a room that has not
 yet arrived in `room_replica` is returned as `404`; there is no HTTP fallback to
@@ -304,7 +311,8 @@ A booking created in that window will use the old price.
 We accept this, speed of sync is the trade-off. The LSN guard means
 an old event can never overwrite a newer replica row, but it does not shorten
 the replication lag itself. If `room_replica` is empty on start, we return `404`.
-No sunc HTTP requests anymore.
+There is no HTTP fallback from BookingService to HotelService for the
+authoritative room read.
 
 ### Removed coupling and replica flows
 

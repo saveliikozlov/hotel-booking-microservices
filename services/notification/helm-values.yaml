@@ -16,6 +16,8 @@ ingress:
 migrations:
   enabled: false
 
+serviceAccountName: notification-service
+
 env:
   - name: PORT
     value: "5004"
@@ -23,13 +25,17 @@ env:
     value: "rabbitmq.messaging.svc.cluster.local"
   - name: RABBITMQ_PORT
     value: "5672"
-  - name: RABBITMQ_USER
-    value: "admin"
-  - name: RABBITMQ_PASSWORD
-    value: "changeme"
   - name: RABBITMQ_VHOST
-    value: "/"
+    value: '/team-04'
   - name: NOTIFICATION_MAX_RETRIES
     value: "3"
   - name: OTEL_ENDPOINT
     value: "otel-collector-opentelemetry-collector.team-04.svc.cluster.local:4317"
+
+envFromSecrets:
+  - name: RABBITMQ_USER
+    secretName: notification-rabbitmq
+    secretKey: username
+  - name: RABBITMQ_PASSWORD
+    secretName: notification-rabbitmq
+    secretKey: password

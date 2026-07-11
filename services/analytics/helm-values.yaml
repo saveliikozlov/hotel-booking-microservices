@@ -16,6 +16,8 @@ ingress:
 migrations:
   enabled: false
 
+serviceAccountName: analytics-service
+
 env:
   - name: PORT
     value: "8080"

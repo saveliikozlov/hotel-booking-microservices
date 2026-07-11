@@ -16,6 +16,13 @@ ingress:
 migrations:
   enabled: true
 
+serviceAccountName: cloud-sql-proxy
+
+cloudSqlProxy:
+  enabled: true
+  autoIamAuthn: true
+  instanceConnectionName: "kse-distributed-systems-2026:europe-central2:kse-ds-postgres"
+
 env:
   - name: PORT
     value: "5002"
@@ -33,19 +40,23 @@ env:
     value: "rabbitmq.messaging.svc.cluster.local"
   - name: RABBITMQ_PORT
     value: "5672"
-  - name: RABBITMQ_USER
-    value: "admin"
-  - name: RABBITMQ_PASSWORD
-    value: "changeme"
   - name: RABBITMQ_VHOST
-    value: "/"
+    value: '/team-04'
   - name: KAFKA_BROKERS
     value: "kafka.cdc.svc.cluster.local:9092"
   - name: KAFKA_GUEST_TOPIC
     value: "team-04.guests.public.guests"
   - name: KAFKA_GUEST_GROUP
     value: "team-04-booking-guest-replica"
+  - name: GUEST_SCORE_SERVICE_URL
+    value: "http://guest-score-service.team-04.svc.cluster.local"
 envFromSecrets:
   - name: DATABASE_URL
     secretName: booking-db
     secretKey: database-url
+  - name: RABBITMQ_USER
+    secretName: booking-rabbitmq
+    secretKey: username
+  - name: RABBITMQ_PASSWORD
+    secretName: booking-rabbitmq
+    secretKey: password

@@ -42,3 +42,11 @@ migrations:
   enabled: true
 
 env: []
+
+envFromSecrets: []
+
+serviceAccountName: ""
+
+cloudSqlProxy:
+  enabled: false
+  instanceConnectionName: ""  # e.g. project:region:instance

@@ -25,6 +25,7 @@ type BookingConfig struct {
 	KafkaGuestTopic                   string
 	KafkaGuestGroup                   string
 	KafkaClientID                     string
+	GuestScoreServiceURL              string
 }
 
 type HotelConfig struct {
@@ -82,6 +83,7 @@ func LoadBooking() (BookingConfig, error) {
 		KafkaGuestTopic:                   getenv("KAFKA_GUEST_TOPIC", "team-04.guests.public.guests"),
 		KafkaGuestGroup:                   getenv("KAFKA_GUEST_GROUP", "team-04-booking-guest-replica"),
 		KafkaClientID:                     getenv("KAFKA_CLIENT_ID", "booking-service"),
+		GuestScoreServiceURL:              getenv("GUEST_SCORE_SERVICE_URL", "http://guest-score-service.team-04.svc.cluster.local"),
 	}
 	if cfg.DatabaseURL == "" {
 		return BookingConfig{}, fmt.Errorf("DATABASE_URL is required")

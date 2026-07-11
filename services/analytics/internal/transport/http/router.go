@@ -7,6 +7,10 @@ import (
 )
 
 func RegisterRoutes(r chi.Router, h *Handler) {
+	RegisterAdminRoutes(r, h)
+}
+
+func RegisterAdminRoutes(r chi.Router, h *Handler) {
 	r.Get("/analytics/hotels-by-city", h.HotelsByCity)
 	r.Get("/analytics/hotel-capacity", h.HotelCapacity)
 	r.Get("/analytics/room-price-summary", h.RoomPriceSummary)
@@ -18,6 +22,6 @@ func RegisterAuthenticatedRoutes(r chi.Router, h *Handler, middlewares ...func(h
 		for _, m := range middlewares {
 			r.Use(m)
 		}
-		RegisterRoutes(r, h)
+		RegisterAdminRoutes(r, h)
 	})
 }

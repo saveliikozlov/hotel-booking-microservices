@@ -14,11 +14,13 @@ import (
 func TestRegisterRoutesProxiesUserRoutes(t *testing.T) {
 	hotel := upstreamServer(t, "hotel")
 	booking := upstreamServer(t, "booking")
+	guestScore := upstreamServer(t, "guest-score")
 
 	router := chi.NewRouter()
 	gatewayproxy.RegisterRoutes(router, gatewayproxy.Targets{
-		HotelServiceURL:   hotel.URL,
-		BookingServiceURL: booking.URL,
+		HotelServiceURL:      hotel.URL,
+		BookingServiceURL:    booking.URL,
+		GuestScoreServiceURL: guestScore.URL,
 	})
 
 	tests := []struct {
@@ -32,6 +34,7 @@ func TestRegisterRoutesProxiesUserRoutes(t *testing.T) {
 		{name: "room resource", path: "/api/rooms/456", wantTarget: "hotel"},
 		{name: "bookings collection", path: "/api/bookings?status=active", wantTarget: "booking"},
 		{name: "booking resource", path: "/api/bookings/789", wantTarget: "booking"},
+		{name: "guest score evaluate", path: "/guest-score/evaluate", wantTarget: "guest-score"},
 	}
 
 	for _, tt := range tests {
@@ -61,11 +64,13 @@ func TestRegisterRoutesProxiesUserRoutes(t *testing.T) {
 func TestRegisterRoutesReturnsNotFoundForUnknownRoute(t *testing.T) {
 	hotel := upstreamServer(t, "hotel")
 	booking := upstreamServer(t, "booking")
+	guestScore := upstreamServer(t, "guest-score")
 
 	router := chi.NewRouter()
 	gatewayproxy.RegisterRoutes(router, gatewayproxy.Targets{
-		HotelServiceURL:   hotel.URL,
-		BookingServiceURL: booking.URL,
+		HotelServiceURL:      hotel.URL,
+		BookingServiceURL:    booking.URL,
+		GuestScoreServiceURL: guestScore.URL,
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/guests", nil)
@@ -81,12 +86,14 @@ func TestRegisterRoutesReturnsNotFoundForUnknownRoute(t *testing.T) {
 func TestRegisterRoutesLeavesHealthRoutesPublic(t *testing.T) {
 	hotel := upstreamServer(t, "hotel")
 	booking := upstreamServer(t, "booking")
+	guestScore := upstreamServer(t, "guest-score")
 
 	router := chi.NewRouter()
 	health.RegisterLiveness(router)
 	gatewayproxy.RegisterRoutes(router, gatewayproxy.Targets{
-		HotelServiceURL:   hotel.URL,
-		BookingServiceURL: booking.URL,
+		HotelServiceURL:      hotel.URL,
+		BookingServiceURL:    booking.URL,
+		GuestScoreServiceURL: guestScore.URL,
 	}, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "auth middleware ran", http.StatusTeapot)
