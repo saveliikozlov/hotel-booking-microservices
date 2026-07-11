@@ -9,6 +9,7 @@ import (
 
 type BookingConfig struct {
 	Port                              string
+	ManagementPort                    string
 	DatabaseURL                       string
 	OtelEndpoint                      string
 	OIDCIssuerURL                     string
@@ -30,6 +31,7 @@ type BookingConfig struct {
 
 type HotelConfig struct {
 	Port             string
+	ManagementPort   string
 	DatabaseURL      string
 	RabbitMQHost     string
 	RabbitMQPort     string
@@ -40,6 +42,7 @@ type HotelConfig struct {
 
 type GuestConfig struct {
 	Port             string
+	ManagementPort   string
 	DatabaseURL      string
 	RabbitMQHost     string
 	RabbitMQPort     string
@@ -49,8 +52,9 @@ type GuestConfig struct {
 }
 
 type NotificationConfig struct {
-	Port         string
-	OtelEndpoint string
+	Port           string
+	ManagementPort string
+	OtelEndpoint   string
 
 	RabbitMQHost           string
 	RabbitMQPort           string
@@ -67,6 +71,7 @@ func LoadBooking() (BookingConfig, error) {
 	}
 	cfg := BookingConfig{
 		Port:                              getenv("PORT", "8080"),
+		ManagementPort:                    getenv("MANAGEMENT_PORT", "8081"),
 		DatabaseURL:                       os.Getenv("DATABASE_URL"),
 		OtelEndpoint:                      os.Getenv("OTEL_ENDPOINT"),
 		OIDCIssuerURL:                     getenv("OIDC_ISSUER_URL", "https://keycloak.34.116.253.250.nip.io/realms/team-04"),
@@ -97,6 +102,7 @@ func LoadBooking() (BookingConfig, error) {
 func LoadHotel() (HotelConfig, error) {
 	cfg := HotelConfig{
 		Port:             getenv("PORT", "8080"),
+		ManagementPort:   getenv("MANAGEMENT_PORT", "8081"),
 		DatabaseURL:      os.Getenv("DATABASE_URL"),
 		RabbitMQHost:     getenv("RABBITMQ_HOST", "localhost"),
 		RabbitMQPort:     getenv("RABBITMQ_PORT", "5672"),
@@ -113,6 +119,7 @@ func LoadHotel() (HotelConfig, error) {
 func LoadGuest() (GuestConfig, error) {
 	cfg := GuestConfig{
 		Port:             getenv("PORT", "8080"),
+		ManagementPort:   getenv("MANAGEMENT_PORT", "8081"),
 		DatabaseURL:      os.Getenv("DATABASE_URL"),
 		RabbitMQHost:     getenv("RABBITMQ_HOST", "localhost"),
 		RabbitMQPort:     getenv("RABBITMQ_PORT", "5672"),
@@ -133,6 +140,7 @@ func LoadNotification() (NotificationConfig, error) {
 	}
 	cfg := NotificationConfig{
 		Port:                   getenv("PORT", "8080"),
+		ManagementPort:         getenv("MANAGEMENT_PORT", "8081"),
 		OtelEndpoint:           os.Getenv("OTEL_ENDPOINT"),
 		NotificationMaxRetries: maxRetries,
 
@@ -149,6 +157,11 @@ func (c BookingConfig) Addr() string      { return fmt.Sprintf(":%s", c.Port) }
 func (c HotelConfig) Addr() string        { return fmt.Sprintf(":%s", c.Port) }
 func (c GuestConfig) Addr() string        { return fmt.Sprintf(":%s", c.Port) }
 func (c NotificationConfig) Addr() string { return fmt.Sprintf(":%s", c.Port) }
+
+func (c BookingConfig) ManagementAddr() string      { return fmt.Sprintf(":%s", c.ManagementPort) }
+func (c HotelConfig) ManagementAddr() string        { return fmt.Sprintf(":%s", c.ManagementPort) }
+func (c GuestConfig) ManagementAddr() string        { return fmt.Sprintf(":%s", c.ManagementPort) }
+func (c NotificationConfig) ManagementAddr() string { return fmt.Sprintf(":%s", c.ManagementPort) }
 
 func getenv(key, fallback string) string {
 	if value := os.Getenv(key); value != "" {
