@@ -91,11 +91,7 @@ func main() {
 		logger.Error("rabbitmq config error", "error", err)
 		os.Exit(1)
 	}
-	rabbitConn, err := amqp.Dial(rabbitURI.String())
-	if err != nil {
-		logger.Error("rabbitmq connect", "error", err)
-		os.Exit(1)
-	}
+	rabbitConn := notificationrabbit.NewConnection(rabbitURI.String(), logger)
 	defer func() { _ = rabbitConn.Close() }()
 
 	metrics, err := notificationrabbit.NewMetrics(otel.Meter(serviceName))
@@ -110,9 +106,21 @@ func main() {
 	consumerDone := make(chan struct{})
 	go func() {
 		defer close(consumerDone)
-		if err := consumer.Start(ctx); err != nil {
-			logger.Error("notification consumer error", "error", err)
-			os.Exit(1)
+		backoff := time.Second
+		for {
+			err := consumer.Start(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			logger.Error("notification consumer stopped; retrying", "error", err, "backoff", backoff)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			if backoff *= 2; backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
 		}
 	}()
 
@@ -126,7 +134,7 @@ func main() {
 	}
 	managementSrv := &http.Server{
 		Addr:              cfg.ManagementAddr(),
-		Handler:           newManagementHandler(notificationrabbit.NewReadinessChecker(rabbitConn)),
+		Handler:           newManagementHandler(rabbitConn),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

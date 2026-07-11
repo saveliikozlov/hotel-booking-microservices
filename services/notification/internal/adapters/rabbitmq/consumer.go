@@ -32,14 +32,14 @@ func (f HandlerFunc) Handle(ctx context.Context, event contract.BookingConfirmed
 }
 
 type Consumer struct {
-	conn       *amqp.Connection
+	conn       channelProvider
 	handler    Handler
 	maxRetries int
 	logger     *slog.Logger
 	metrics    Recorder
 }
 
-func NewConsumer(conn *amqp.Connection, handler Handler, maxRetries int, logger *slog.Logger, recorders ...Recorder) *Consumer {
+func NewConsumer(conn channelProvider, handler Handler, maxRetries int, logger *slog.Logger, recorders ...Recorder) *Consumer {
 	if maxRetries < 1 {
 		maxRetries = contract.MaxRetries
 	}
