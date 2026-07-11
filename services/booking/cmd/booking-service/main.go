@@ -130,7 +130,6 @@ func main() {
 	router.Use(bookingHTTPMiddleware())
 	router.Use(transport.RouteAttrMiddleware)
 	router.Use(maintenance.Middleware)
-	health.Register(router, pool)
 	swagger.Register(router)
 
 	metrics, err := app.NewMetrics()
@@ -254,12 +253,24 @@ func main() {
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+	managementSrv := &http.Server{
+		Addr:              cfg.ManagementAddr(),
+		Handler:           health.NewHandler(health.CheckFunc(pool.Ping)),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 
 	go func() {
 		slog.Info("booking-service listening", "addr", cfg.Addr())
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("server error", "error", err)
 			os.Exit(1)
+		}
+	}()
+	go func() {
+		slog.Info("booking-service management listening", "addr", cfg.ManagementAddr())
+		if err := managementSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("management server error", "error", err)
+			stop()
 		}
 	}()
 
@@ -269,6 +280,9 @@ func main() {
 	defer cancelShutdown()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("shutdown error", "error", err)
+	}
+	if err := managementSrv.Shutdown(shutdownCtx); err != nil {
+		slog.Error("management shutdown error", "error", err)
 	}
 	<-outboxDone
 	<-consumerDone
@@ -303,8 +317,7 @@ func startCDCConsumer(ctx context.Context, replica string, consumer *sharedcdc.C
 }
 
 func isTraceable(r *http.Request) bool {
-	p := r.URL.Path
-	return p != "/healthz" && p != "/readyz" && !strings.HasPrefix(p, "/swagger")
+	return !strings.HasPrefix(r.URL.Path, "/swagger")
 }
 
 func bookingHTTPMiddleware(opts ...otelhttp.Option) func(http.Handler) http.Handler {
