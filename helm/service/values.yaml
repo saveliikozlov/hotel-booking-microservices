@@ -11,6 +11,8 @@ service:
   port: 80
   targetPort: 8080
 
+managementPort: 8081
+
 ingress:
   enabled: true
   host: ""  # e.g. <service>.34.116.253.250.nip.io

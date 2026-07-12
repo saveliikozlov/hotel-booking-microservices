@@ -24,6 +24,8 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - containerPort: {{ .Values.service.targetPort }}
+            - name: management
+              containerPort: {{ .Values.managementPort }}
           env:
             {{- range .Values.env }}
             - name: {{ .name }}
@@ -45,21 +47,21 @@ spec:
               memory: {{ .Values.resources.limits.memory }}
           startupProbe:
             httpGet:
-              path: /readyz
-              port: {{ .Values.service.targetPort }}
+              path: /health/live
+              port: {{ .Values.managementPort }}
             failureThreshold: {{ .Values.startupProbe.failureThreshold }}
             periodSeconds: {{ .Values.startupProbe.periodSeconds }}
           livenessProbe:
             httpGet:
-              path: /healthz
-              port: {{ .Values.service.targetPort }}
+              path: /health/live
+              port: {{ .Values.managementPort }}
             periodSeconds: {{ .Values.livenessProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.livenessProbe.timeoutSeconds }}
             failureThreshold: {{ .Values.livenessProbe.failureThreshold }}
           readinessProbe:
             httpGet:
-              path: /readyz
-              port: {{ .Values.service.targetPort }}
+              path: /health/ready
+              port: {{ .Values.managementPort }}
             periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.readinessProbe.timeoutSeconds }}
             failureThreshold: {{ .Values.readinessProbe.failureThreshold }}
