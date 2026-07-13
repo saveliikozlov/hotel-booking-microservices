@@ -46,6 +46,20 @@ hpa:
   maxReplicas: 6
   targetCPUUtilizationPercentage: 70
 
+keda:
+  enabled: false
+  minReplicaCount: 0
+  maxReplicaCount: 6
+  pollingInterval: 5
+  cooldownPeriod: 30
+  rabbitmq:
+    host: ""
+    queueName: ""
+    value: "5"
+    authSecretName: ""
+    usernameKey: username
+    passwordKey: password
+
 migrations:
   enabled: true
 

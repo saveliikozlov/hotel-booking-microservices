@@ -1,0 +1,45 @@
+{{- if and .Values.hpa.enabled .Values.keda.enabled }}
+{{- fail "hpa.enabled and keda.enabled cannot both be true for the same Deployment" }}
+{{- end }}
+{{- if .Values.keda.enabled }}
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ .Release.Name }}-rabbitmq
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ .Release.Name }}
+spec:
+  secretTargetRef:
+    - parameter: username
+      name: {{ required "keda.rabbitmq.authSecretName is required when KEDA is enabled" .Values.keda.rabbitmq.authSecretName }}
+      key: {{ .Values.keda.rabbitmq.usernameKey }}
+    - parameter: password
+      name: {{ .Values.keda.rabbitmq.authSecretName }}
+      key: {{ .Values.keda.rabbitmq.passwordKey }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ .Release.Name }}
+spec:
+  scaleTargetRef:
+    name: {{ .Release.Name }}
+  pollingInterval: {{ .Values.keda.pollingInterval }}
+  cooldownPeriod: {{ .Values.keda.cooldownPeriod }}
+  minReplicaCount: {{ .Values.keda.minReplicaCount }}
+  maxReplicaCount: {{ .Values.keda.maxReplicaCount }}
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: {{ required "keda.rabbitmq.host is required when KEDA is enabled" .Values.keda.rabbitmq.host | quote }}
+        queueName: {{ required "keda.rabbitmq.queueName is required when KEDA is enabled" .Values.keda.rabbitmq.queueName | quote }}
+        mode: QueueLength
+        value: {{ .Values.keda.rabbitmq.value | quote }}
+      authenticationRef:
+        name: {{ .Release.Name }}-rabbitmq
+{{- end }}
