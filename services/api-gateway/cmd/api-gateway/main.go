@@ -94,13 +94,14 @@ func main() {
 	}()
 
 	<-ctx.Done()
-	logger.Info("api-gateway shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	logger.Info("api-gateway shutting down",
+		"public_timeout", publicShutdownTimeout,
+		"management_timeout", managementShutdownTimeout,
+	)
+	if err := shutdownHTTPServer(srv, publicShutdownTimeout); err != nil {
 		logger.Error("shutdown error", "error", err)
 	}
-	if err := managementSrv.Shutdown(shutdownCtx); err != nil {
+	if err := shutdownHTTPServer(managementSrv, managementShutdownTimeout); err != nil {
 		logger.Error("management shutdown error", "error", err)
 	}
 }
