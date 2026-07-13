@@ -13,6 +13,11 @@ service:
 
 managementPort: 8081
 
+terminationGracePeriodSeconds: 30
+
+lifecycle:
+  preStopSleepSeconds: 0
+
 ingress:
   enabled: true
   host: ""  # e.g. <service>.34.116.253.250.nip.io

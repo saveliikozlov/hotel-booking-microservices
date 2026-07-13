@@ -32,6 +32,11 @@ migrations:
 
 serviceAccountName: api-gateway
 
+terminationGracePeriodSeconds: 30
+
+lifecycle:
+  preStopSleepSeconds: 5
+
 env:
   - name: PORT
     value: "8080"

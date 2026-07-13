@@ -1,3 +1,14 @@
+{{- $terminationGracePeriodSeconds := int .Values.terminationGracePeriodSeconds }}
+{{- $preStopSleepSeconds := int .Values.lifecycle.preStopSleepSeconds }}
+{{- if lt $terminationGracePeriodSeconds 1 }}
+{{- fail "terminationGracePeriodSeconds must be greater than zero" }}
+{{- end }}
+{{- if lt $preStopSleepSeconds 0 }}
+{{- fail "lifecycle.preStopSleepSeconds cannot be negative" }}
+{{- end }}
+{{- if and (gt $preStopSleepSeconds 0) (ge $preStopSleepSeconds $terminationGracePeriodSeconds) }}
+{{- fail "lifecycle.preStopSleepSeconds must be less than terminationGracePeriodSeconds" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,10 +29,20 @@ spec:
       {{- if .Values.serviceAccountName }}
       serviceAccountName: {{ .Values.serviceAccountName }}
       {{- end }}
+      terminationGracePeriodSeconds: {{ $terminationGracePeriodSeconds }}
       containers:
         - name: {{ .Release.Name }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if gt $preStopSleepSeconds 0 }}
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - {{ printf "sleep %d" $preStopSleepSeconds | quote }}
+          {{- end }}
           ports:
             - containerPort: {{ .Values.service.targetPort }}
             - name: management
