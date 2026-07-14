@@ -16,9 +16,11 @@ func TestShutdownHTTPServerWaitsForInFlightRequest(t *testing.T) {
 	go func() {
 		response, err := (&http.Client{Timeout: time.Second}).Get(url)
 		if err == nil {
-			defer response.Body.Close()
 			if response.StatusCode != http.StatusNoContent {
 				err = fmt.Errorf("status = %d, want %d", response.StatusCode, http.StatusNoContent)
+			}
+			if closeErr := response.Body.Close(); err == nil && closeErr != nil {
+				err = fmt.Errorf("close response body: %w", closeErr)
 			}
 		}
 		responseDone <- err
@@ -51,7 +53,9 @@ func TestShutdownHTTPServerReturnsWhenRequestExceedsTimeout(t *testing.T) {
 	go func() {
 		response, err := (&http.Client{Timeout: time.Second}).Get(url)
 		if err == nil {
-			response.Body.Close()
+			if closeErr := response.Body.Close(); closeErr != nil {
+				err = fmt.Errorf("close response body: %w", closeErr)
+			}
 		}
 		responseDone <- err
 	}()
