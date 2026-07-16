@@ -51,6 +51,10 @@ on:
       - '.github/workflows/reusable-deploy-service.yml'
       - '.github/workflows/reusable-topology-gate.yml'
 
+permissions:
+  contents: read
+  id-token: write
+
 jobs:
   changes:
     name: Detect affected components
