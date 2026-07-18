@@ -53,6 +53,11 @@ hpa:
   maxReplicas: 6
   targetCPUUtilizationPercentage: 70
 
+meshCanary:
+  enabled: false
+  weight: 0
+  canaryServiceName: ""
+
 keda:
   enabled: false
   minReplicaCount: 0

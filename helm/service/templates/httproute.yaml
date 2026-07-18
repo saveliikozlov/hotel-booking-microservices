@@ -1,0 +1,23 @@
+{{- if .Values.meshCanary.enabled }}
+apiVersion: policy.linkerd.io/v1beta3
+kind: HTTPRoute
+metadata:
+  name: {{ .Release.Name }}-canary
+  namespace: {{ .Release.Namespace }}
+spec:
+  parentRefs:
+    - name: {{ .Release.Name }}
+      kind: Service
+      group: ""
+      port: {{ .Values.service.port }}
+  rules:
+    - backendRefs:
+        - name: {{ .Release.Name }}
+          kind: Service
+          port: {{ .Values.service.port }}
+          weight: {{ sub 100 (int .Values.meshCanary.weight) }}
+        - name: {{ .Values.meshCanary.canaryServiceName }}
+          kind: Service
+          port: {{ .Values.service.port }}
+          weight: {{ .Values.meshCanary.weight }}
+{{- end }}
