@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/messaging/contract"
@@ -96,11 +97,11 @@ func (c *Consumer) Start(ctx context.Context) error {
 	c.logger.InfoContext(ctx, "notification consumer started", "queue", contract.NotificationCommandsQueue)
 	for {
 		if ctx.Err() != nil {
-			return c.cancelDeliveries(ch)
+			return c.cancelDeliveriesWithin(ch, c.drainTimeout)
 		}
 		select {
 		case <-ctx.Done():
-			return c.cancelDeliveries(ch)
+			return c.cancelDeliveriesWithin(ch, c.drainTimeout)
 		case delivery, ok := <-deliveries:
 			if !ok {
 				return fmt.Errorf("delivery stream closed")
@@ -120,24 +121,64 @@ func (c *Consumer) processWithDrain(ctx context.Context, ch deliveryChannel, del
 	processingCtx, cancelProcessing := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelProcessing()
 
+	var cancelOnce sync.Once
+	var shutdownMu sync.Mutex
+	var cancelErr error
+	cancelDone := make(chan struct{})
+	startCancellation := func() {
+		cancelOnce.Do(func() {
+			go func() {
+				cancelErr = c.cancelDeliveries(ch)
+				close(cancelDone)
+			}()
+		})
+	}
+	settle := func(action func() error) error {
+		shutdownMu.Lock()
+		if err := processingCtx.Err(); err != nil {
+			shutdownMu.Unlock()
+			return err
+		}
+		if ctx.Err() == nil {
+			defer shutdownMu.Unlock()
+			return action()
+		}
+		startCancellation()
+		shutdownMu.Unlock()
+
+		select {
+		case <-cancelDone:
+			if cancelErr != nil {
+				return cancelErr
+			}
+		case <-processingCtx.Done():
+			return processingCtx.Err()
+		}
+		if err := processingCtx.Err(); err != nil {
+			return err
+		}
+		return action()
+	}
+
 	processed := make(chan error, 1)
-	go func() { processed <- c.processDelivery(processingCtx, delivery) }()
+	go func() { processed <- c.processDeliveryWithSettlement(processingCtx, delivery, settle) }()
 
 	select {
 	case err := <-processed:
 		return false, err
 	case <-ctx.Done():
 		c.logger.Info("notification consumer draining", "timeout", c.drainTimeout)
-		cancelled := make(chan error, 1)
-		go func() { cancelled <- c.cancelDeliveries(ch) }()
+		shutdownMu.Lock()
+		startCancellation()
+		shutdownMu.Unlock()
 		timer := time.NewTimer(c.drainTimeout)
 		defer timer.Stop()
 
-		var cancelErr error
 		var processErr error
+		cancelled := cancelDone
 		for cancelled != nil || processed != nil {
 			select {
-			case cancelErr = <-cancelled:
+			case <-cancelled:
 				cancelled = nil
 			case processErr = <-processed:
 				processed = nil
@@ -164,7 +205,29 @@ func (c *Consumer) cancelDeliveries(ch deliveryChannel) error {
 	return nil
 }
 
+func (c *Consumer) cancelDeliveriesWithin(ch deliveryChannel, timeout time.Duration) error {
+	cancelled := make(chan error, 1)
+	go func() { cancelled <- c.cancelDeliveries(ch) }()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case err := <-cancelled:
+		return err
+	case <-timer.C:
+		return fmt.Errorf("cancel deliveries: %w", context.DeadlineExceeded)
+	}
+}
+
 func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) error {
+	return c.processDeliveryWithSettlement(ctx, delivery, func(action func() error) error { return action() })
+}
+
+func (c *Consumer) processDeliveryWithSettlement(
+	ctx context.Context,
+	delivery amqp.Delivery,
+	settle func(func() error) error,
+) error {
 	startedAt := time.Now()
 	deliveryCtx := withCorrelation(ctx, delivery)
 	deliveryCtx = propagation.TraceContext{}.Extract(deliveryCtx, headerCarrier(delivery.Headers))
@@ -184,7 +247,7 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 			err = c.handler.Handle(deliveryCtx, event)
 		}
 		if err == nil {
-			if ackErr := delivery.Ack(false); ackErr != nil {
+			if ackErr := settle(func() error { return delivery.Ack(false) }); ackErr != nil {
 				return fmt.Errorf("ack delivery %d: %w", delivery.DeliveryTag, ackErr)
 			}
 			c.metrics.AddConsumed(deliveryCtx, 1, StatusSuccess)
@@ -205,7 +268,7 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 
 	span.RecordError(lastErr)
 	span.SetStatus(codes.Error, lastErr.Error())
-	if nackErr := delivery.Nack(false, false); nackErr != nil {
+	if nackErr := settle(func() error { return delivery.Nack(false, false) }); nackErr != nil {
 		return fmt.Errorf("nack delivery %d: %w", delivery.DeliveryTag, nackErr)
 	}
 	c.metrics.AddConsumed(deliveryCtx, 1, StatusFailure)

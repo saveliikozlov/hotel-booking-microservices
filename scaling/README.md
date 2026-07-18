@@ -86,20 +86,22 @@ After the 30-second cooldown, KEDA returned NotificationService to zero replicas
 
 NotificationService consumes with a stable consumer tag and prefetches one delivery. On SIGTERM it sends RabbitMQ `Basic.Cancel`, waits for the current handler to publish its confirmed reply and acknowledge the delivery, and only then closes the consumer channel. Stopping deliveries first prevents another message from becoming in-flight during shutdown.
 
-The delivery context is independent from the canceled service context while draining. The drain is bounded to 15 seconds. If that deadline expires, processing is canceled and the delivery is left without an acknowledgement or rejection; closing the channel lets RabbitMQ requeue it instead of losing it or sending it to the dead-letter queue.
+The delivery context is independent from the canceled service context while draining. One 15-second deadline bounds in-flight processing and idle `Basic.Cancel` calls. If that deadline expires, processing is canceled and the delivery is left without an acknowledgement or rejection; closing the channel lets RabbitMQ requeue it instead of losing it or sending it to the dead-letter queue.
 
-| Shutdown step                    |     Budget |
-|----------------------------------|-----------:|
-| Consumer `preStop` sleep         |  0 seconds |
-| In-flight delivery drain         | 15 seconds |
-| Kubelet termination grace        | 30 seconds |
-| Remaining forced-shutdown margin | 15 seconds |
+| Shutdown step                     |     Budget |
+|-----------------------------------|-----------:|
+| Consumer `preStop` sleep          |  0 seconds |
+| Concurrent HTTP and consumer drain | 15 seconds |
+| Telemetry provider cleanup        | 15 seconds |
+| Maximum shutdown path             | 30 seconds |
+| Kubelet termination grace         | 45 seconds |
+| Remaining forced-shutdown margin  | 15 seconds |
 
 The focused tests verify both paths:
 
 ```sh
 go test ./services/notification/internal/adapters/rabbitmq \
-  -run 'TestConsumer(CancelsThenAcksInFlightDeliveryBeforeClosing|DrainTimeoutClosesWithoutAcknowledging)'
+  -run 'TestConsumer(CancelsThenAcksInFlightDeliveryBeforeClosing|WaitsForCancellationBeforeAcknowledging|IdleCancellationUsesDrainTimeout|DrainTimeoutClosesWithoutAcknowledging)'
 ```
 
 ## ApiGateway: HTTP drain under load

@@ -277,6 +277,69 @@ func TestConsumerCancelsThenAcksInFlightDeliveryBeforeClosing(t *testing.T) {
 	}
 }
 
+func TestConsumerWaitsForCancellationBeforeAcknowledging(t *testing.T) {
+	events := &orderedEvents{}
+	channel := newDrainChannel(events)
+	cancelRelease := make(chan struct{})
+	channel.cancelRelease = cancelRelease
+	handling := make(chan struct{})
+	finish := make(chan struct{})
+	consumer := NewConsumer(nil, HandlerFunc(func(context.Context, contract.BookingConfirmed) error {
+		close(handling)
+		<-finish
+		return nil
+	}), 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	consumer.openChannel = func() (deliveryChannel, error) { return channel, nil }
+
+	acknowledger := &orderedAcknowledger{events: events, acked: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() { result <- consumer.Start(ctx) }()
+
+	channel.deliveries <- drainDelivery(acknowledger)
+	waitForSignal(t, handling)
+	cancel()
+	waitForSignal(t, channel.cancelStarted)
+	close(finish)
+	select {
+	case <-acknowledger.acked:
+		t.Fatal("delivery acknowledged before consumer cancellation completed")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	close(cancelRelease)
+	if err := waitForResult(t, result); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	assertEvents(t, events, "cancel", "ack", "close")
+}
+
+func TestConsumerIdleCancellationUsesDrainTimeout(t *testing.T) {
+	events := &orderedEvents{}
+	channel := newDrainChannel(events)
+	cancelRelease := make(chan struct{})
+	channel.cancelRelease = cancelRelease
+	consumer := NewConsumer(nil, HandlerFunc(func(context.Context, contract.BookingConfirmed) error {
+		t.Fatal("handler should not be called without a delivery")
+		return nil
+	}), 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	consumer.openChannel = func() (deliveryChannel, error) { return channel, nil }
+	consumer.drainTimeout = 20 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() { result <- consumer.Start(ctx) }()
+	cancel()
+	waitForSignal(t, channel.cancelStarted)
+
+	err := waitForResult(t, result)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Start error = %v, want context deadline exceeded", err)
+	}
+	assertEvents(t, events, "close")
+	close(cancelRelease)
+}
+
 func TestConsumerDrainTimeoutClosesWithoutAcknowledging(t *testing.T) {
 	events := &orderedEvents{}
 	channel := newDrainChannel(events)
@@ -313,17 +376,20 @@ func TestConsumerDrainTimeoutClosesWithoutAcknowledging(t *testing.T) {
 type drainChannel struct {
 	deliveries    chan amqp.Delivery
 	events        *orderedEvents
+	cancelStarted chan struct{}
 	cancelled     chan struct{}
 	cancelOnce    sync.Once
+	cancelRelease <-chan struct{}
 	consumerTag   string
 	prefetchCount int
 }
 
 func newDrainChannel(events *orderedEvents) *drainChannel {
 	return &drainChannel{
-		deliveries: make(chan amqp.Delivery, 1),
-		events:     events,
-		cancelled:  make(chan struct{}),
+		deliveries:    make(chan amqp.Delivery, 1),
+		events:        events,
+		cancelStarted: make(chan struct{}),
+		cancelled:     make(chan struct{}),
 	}
 }
 
@@ -338,8 +404,12 @@ func (c *drainChannel) Consume(_ string, consumer string, _, _, _, _ bool, _ amq
 }
 
 func (c *drainChannel) Cancel(_ string, _ bool) error {
+	c.cancelOnce.Do(func() { close(c.cancelStarted) })
+	if c.cancelRelease != nil {
+		<-c.cancelRelease
+	}
 	c.events.add("cancel")
-	c.cancelOnce.Do(func() { close(c.cancelled) })
+	close(c.cancelled)
 	return nil
 }
 
@@ -350,6 +420,7 @@ func (c *drainChannel) Close() error {
 
 type orderedAcknowledger struct {
 	events    *orderedEvents
+	acked     chan struct{}
 	ackCalls  int
 	nackCalls int
 }
@@ -357,6 +428,9 @@ type orderedAcknowledger struct {
 func (a *orderedAcknowledger) Ack(uint64, bool) error {
 	a.ackCalls++
 	a.events.add("ack")
+	if a.acked != nil {
+		close(a.acked)
+	}
 	return nil
 }
 

@@ -18,7 +18,7 @@ migrations:
 
 serviceAccountName: notification-service
 
-terminationGracePeriodSeconds: 30
+terminationGracePeriodSeconds: 45
 
 keda:
   enabled: true
