@@ -32,10 +32,10 @@ migrations:
 
 serviceAccountName: api-gateway
 
-terminationGracePeriodSeconds: 30
+terminationGracePeriodSeconds: 35
 
 lifecycle:
-  preStopSleepSeconds: 5
+  preStopSleepSeconds: 10
 
 env:
   - name: PORT
