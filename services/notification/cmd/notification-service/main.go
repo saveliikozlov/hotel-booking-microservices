@@ -110,6 +110,9 @@ func main() {
 		for {
 			err := consumer.Start(ctx)
 			if ctx.Err() != nil {
+				if err != nil {
+					logger.Error("notification consumer drain failed", "error", err)
+				}
 				return
 			}
 			logger.Error("notification consumer stopped; retrying", "error", err, "backoff", backoff)

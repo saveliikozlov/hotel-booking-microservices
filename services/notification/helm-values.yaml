@@ -18,6 +18,8 @@ migrations:
 
 serviceAccountName: notification-service
 
+terminationGracePeriodSeconds: 30
+
 keda:
   enabled: true
   minReplicaCount: 0

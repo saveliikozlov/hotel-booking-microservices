@@ -19,7 +19,11 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const tracerName = "notification-service/rabbitmq"
+const (
+	tracerName                  = "notification-service/rabbitmq"
+	notificationConsumerTag     = "notification-service"
+	defaultConsumerDrainTimeout = 15 * time.Second
+)
 
 type Handler interface {
 	Handle(context.Context, contract.BookingConfirmed) error
@@ -31,12 +35,20 @@ func (f HandlerFunc) Handle(ctx context.Context, event contract.BookingConfirmed
 	return f(ctx, event)
 }
 
+type deliveryChannel interface {
+	Qos(prefetchCount, prefetchSize int, global bool) error
+	Consume(queue, consumer string, autoAck, exclusive, noLocal, noWait bool, args amqp.Table) (<-chan amqp.Delivery, error)
+	Cancel(consumer string, noWait bool) error
+	Close() error
+}
+
 type Consumer struct {
-	conn       channelProvider
-	handler    Handler
-	maxRetries int
-	logger     *slog.Logger
-	metrics    Recorder
+	openChannel  func() (deliveryChannel, error)
+	handler      Handler
+	maxRetries   int
+	drainTimeout time.Duration
+	logger       *slog.Logger
+	metrics      Recorder
 }
 
 func NewConsumer(conn channelProvider, handler Handler, maxRetries int, logger *slog.Logger, recorders ...Recorder) *Consumer {
@@ -50,17 +62,24 @@ func NewConsumer(conn channelProvider, handler Handler, maxRetries int, logger *
 	if len(recorders) > 0 && recorders[0] != nil {
 		metrics = recorders[0]
 	}
-	return &Consumer{
-		conn:       conn,
-		handler:    handler,
-		maxRetries: maxRetries,
-		logger:     logger,
-		metrics:    metrics,
+	consumer := &Consumer{
+		handler:      handler,
+		maxRetries:   maxRetries,
+		drainTimeout: defaultConsumerDrainTimeout,
+		logger:       logger,
+		metrics:      metrics,
 	}
+	if conn != nil {
+		consumer.openChannel = func() (deliveryChannel, error) { return conn.Channel() }
+	}
+	return consumer
 }
 
 func (c *Consumer) Start(ctx context.Context) error {
-	ch, err := c.conn.Channel()
+	if c.openChannel == nil {
+		return errors.New("open consumer channel is not configured")
+	}
+	ch, err := c.openChannel()
 	if err != nil {
 		return fmt.Errorf("open channel: %w", err)
 	}
@@ -69,25 +88,80 @@ func (c *Consumer) Start(ctx context.Context) error {
 	if err := ch.Qos(1, 0, false); err != nil {
 		return fmt.Errorf("set qos: %w", err)
 	}
-	deliveries, err := ch.Consume(contract.NotificationCommandsQueue, "", false, false, false, false, nil)
+	deliveries, err := ch.Consume(contract.NotificationCommandsQueue, notificationConsumerTag, false, false, false, false, nil)
 	if err != nil {
 		return fmt.Errorf("consume %q: %w", contract.NotificationCommandsQueue, err)
 	}
 
 	c.logger.InfoContext(ctx, "notification consumer started", "queue", contract.NotificationCommandsQueue)
 	for {
+		if ctx.Err() != nil {
+			return c.cancelDeliveries(ch)
+		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return c.cancelDeliveries(ch)
 		case delivery, ok := <-deliveries:
 			if !ok {
 				return fmt.Errorf("delivery stream closed")
 			}
-			if err := c.processDelivery(ctx, delivery); err != nil {
+			stopped, err := c.processWithDrain(ctx, ch, delivery)
+			if err != nil {
 				return err
+			}
+			if stopped {
+				return nil
 			}
 		}
 	}
+}
+
+func (c *Consumer) processWithDrain(ctx context.Context, ch deliveryChannel, delivery amqp.Delivery) (bool, error) {
+	processingCtx, cancelProcessing := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelProcessing()
+
+	processed := make(chan error, 1)
+	go func() { processed <- c.processDelivery(processingCtx, delivery) }()
+
+	select {
+	case err := <-processed:
+		return false, err
+	case <-ctx.Done():
+		c.logger.Info("notification consumer draining", "timeout", c.drainTimeout)
+		cancelled := make(chan error, 1)
+		go func() { cancelled <- c.cancelDeliveries(ch) }()
+		timer := time.NewTimer(c.drainTimeout)
+		defer timer.Stop()
+
+		var cancelErr error
+		var processErr error
+		for cancelled != nil || processed != nil {
+			select {
+			case cancelErr = <-cancelled:
+				cancelled = nil
+			case processErr = <-processed:
+				processed = nil
+			case <-timer.C:
+				cancelProcessing()
+				return true, fmt.Errorf("drain in-flight delivery: %w", context.DeadlineExceeded)
+			}
+		}
+		if processErr != nil {
+			return true, processErr
+		}
+		if cancelErr != nil {
+			return true, cancelErr
+		}
+		c.logger.Info("notification consumer drained")
+		return true, nil
+	}
+}
+
+func (c *Consumer) cancelDeliveries(ch deliveryChannel) error {
+	if err := ch.Cancel(notificationConsumerTag, false); err != nil && !errors.Is(err, amqp.ErrClosed) {
+		return fmt.Errorf("cancel consumer %q: %w", notificationConsumerTag, err)
+	}
+	return nil
 }
 
 func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) error {
@@ -102,6 +176,9 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 
 	lastErr := errors.New("notification message processing failed before any retry attempt")
 	for attempt := 1; attempt <= c.maxRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		event, err := decodeDelivery(delivery)
 		if err == nil {
 			err = c.handler.Handle(deliveryCtx, event)
@@ -113,6 +190,9 @@ func (c *Consumer) processDelivery(ctx context.Context, delivery amqp.Delivery) 
 			c.metrics.AddConsumed(deliveryCtx, 1, StatusSuccess)
 			c.metrics.RecordProcessingDuration(deliveryCtx, time.Since(startedAt))
 			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		lastErr = err
 		c.logger.WarnContext(deliveryCtx, "notification message processing failed",

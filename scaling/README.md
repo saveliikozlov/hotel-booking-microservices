@@ -82,6 +82,26 @@ Evidence: ![`keda-queue-scale.png`](evidence/keda-queue-scale.png)
 
 After the 30-second cooldown, KEDA returned NotificationService to zero replicas.
 
+## NotificationService: consumer drain
+
+NotificationService consumes with a stable consumer tag and prefetches one delivery. On SIGTERM it sends RabbitMQ `Basic.Cancel`, waits for the current handler to publish its confirmed reply and acknowledge the delivery, and only then closes the consumer channel. Stopping deliveries first prevents another message from becoming in-flight during shutdown.
+
+The delivery context is independent from the canceled service context while draining. The drain is bounded to 15 seconds. If that deadline expires, processing is canceled and the delivery is left without an acknowledgement or rejection; closing the channel lets RabbitMQ requeue it instead of losing it or sending it to the dead-letter queue.
+
+| Shutdown step                    |     Budget |
+|----------------------------------|-----------:|
+| Consumer `preStop` sleep         |  0 seconds |
+| In-flight delivery drain         | 15 seconds |
+| Kubelet termination grace        | 30 seconds |
+| Remaining forced-shutdown margin | 15 seconds |
+
+The focused tests verify both paths:
+
+```sh
+go test ./services/notification/internal/adapters/rabbitmq \
+  -run 'TestConsumer(CancelsThenAcksInFlightDeliveryBeforeClosing|DrainTimeoutClosesWithoutAcknowledging)'
+```
+
 ## ApiGateway: HTTP drain under load
 
 ApiGateway and its injected Linkerd proxy follow parallel shutdown timelines. The application waits ten seconds in `preStop` so the ingress controller can remove the terminating endpoint. It then gives the public server 15 seconds to drain active requests and the management server two seconds to stop. The application path takes at most 27 seconds, leaving eight seconds inside the pod's 35-second termination grace period.
