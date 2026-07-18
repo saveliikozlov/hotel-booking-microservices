@@ -32,6 +32,9 @@ migrations:
 
 serviceAccountName: api-gateway
 
+podAnnotations:
+  config.alpha.linkerd.io/proxy-wait-before-exit-seconds: "30"
+
 terminationGracePeriodSeconds: 35
 
 lifecycle:

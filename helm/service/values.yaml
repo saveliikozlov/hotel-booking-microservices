@@ -13,6 +13,8 @@ service:
 
 managementPort: 8081
 
+podAnnotations: {}
+
 terminationGracePeriodSeconds: 30
 
 lifecycle:
