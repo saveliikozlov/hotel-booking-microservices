@@ -82,4 +82,95 @@ Evidence: ![`keda-queue-scale.png`](evidence/keda-queue-scale.png)
 
 After the 30-second cooldown, KEDA returned NotificationService to zero replicas.
 
+## ApiGateway: HTTP drain under load
+
+ApiGateway and its injected Linkerd proxy follow parallel shutdown timelines. The application waits ten seconds in `preStop` so the ingress controller can remove the terminating endpoint. It then gives the public server 15 seconds to drain active requests and the management server two seconds to stop. The application path takes at most 27 seconds, leaving eight seconds inside the pod's 35-second termination grace period.
+
+The Linkerd injector adds a 30-second `preStop` sleep to the proxy. Without that delay, Linkerd receives `SIGTERM` while the application is still sleeping and refuses requests from ingress instances that have not received the endpoint update. Keeping the proxy available for 30 seconds removed the rollout 5xx responses while leaving five seconds before the kubelet's forced-kill deadline.
+
+| Shutdown step                 |     Budget |
+|-------------------------------|-----------:|
+| Application `preStop` sleep   | 10 seconds |
+| Public HTTP server drain      | 15 seconds |
+| Management server shutdown    |  2 seconds |
+| Maximum application path      | 27 seconds |
+| Linkerd proxy `preStop` sleep | 30 seconds |
+| Kubelet termination grace     | 35 seconds |
+
+The load script sends authenticated `GET /api/rooms` requests through ApiGateway. It fails if a request does not return 200 or if any response has a 5xx status. Its summary includes p95 and p99 request latency.
+
+### Prepare an access token
+
+The test needs `kubectl`, `curl`, `jq`, and `k6`. Create a token from the repository root:
+
+```sh
+AUTH_TOKEN=$(./scaling/get-access-token.sh)
+```
+
+The access token expires after five minutes. Create a new token before each test run.
+
+### Record the baseline
+
+Run one minute without changing the Deployment:
+
+```sh
+BASE_URL=https://team-04.api.34.116.253.250.nip.io \
+AUTH_TOKEN="$AUTH_TOKEN" \
+VUS=30 \
+DURATION=1m \
+k6 run --insecure-skip-tls-verify scaling/k6/http-churn.js
+```
+
+Record the `http_req_duration` p95 and p99 values. The `checks` rate must be 100%, and the `http_5xx` rate must be 0%.
+
+### Delete a pod under load
+
+Create a fresh token, then start the three-minute load test:
+
+```sh
+BASE_URL=https://team-04.api.34.116.253.250.nip.io \
+AUTH_TOKEN="$AUTH_TOKEN" \
+VUS=30 \
+DURATION=3m \
+k6 run --insecure-skip-tls-verify scaling/k6/http-churn.js
+```
+
+In a second terminal, watch the ApiGateway pods:
+
+```sh
+kubectl get pods -n team-04 -l app=api-gateway -w
+```
+
+In a third terminal, select one running pod and follow its application logs:
+
+```sh
+POD=$(kubectl get pods -n team-04 \
+  -l app=api-gateway \
+  --field-selector=status.phase=Running \
+  -o jsonpath='{.items[0].metadata.name}')
+
+kubectl logs -n team-04 "$POD" -c api-gateway -f
+```
+
+While k6 is running, delete the selected pod from a fourth terminal:
+
+```sh
+kubectl delete pod -n team-04 "$POD" --wait=false
+```
+
+The pod should enter `Terminating`. ApiGateway waits ten seconds and drains its servers, while Linkerd remains available for 30 seconds. The replacement pod should become ready before the kubelet removes the old pod, and k6 should report no failed requests.
+
+### Roll out under load
+
+Repeat the three-minute load test with a fresh token. Let the load run for 45 to 60 seconds so the request rate, caches, and HPA replicas settle. Then restart the Deployment:
+
+```sh
+kubectl rollout restart deployment/api-gateway -n team-04
+kubectl rollout status deployment/api-gateway -n team-04 --timeout=3m
+```
+
+The rollout must finish while k6 continues to report 200 responses. Compare the final p95 and p99 values with the baseline, and watch the Grafana p95/p99 panels throughout the rollout. Investigate any sustained latency increase or any failed request before accepting the result.
+
+A verified two-minute rollout run completed 20,670 requests with 100% successful checks and no 5xx responses. k6 reported p95 at 149.35 ms and p99 at 206.39 ms. Grafana reported a 0% 5xx rate throughout the rollout.
+
 *AI helped with commands, writing helm manifests and testing/debigging, everything was verified.*
