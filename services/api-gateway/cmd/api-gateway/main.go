@@ -15,6 +15,7 @@ import (
 	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/auth"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/otel"
 )
 
 func main() {
@@ -23,6 +24,12 @@ func main() {
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
+	meterProvider, err := newGatewayMeterProvider(ctx)
+	if err != nil {
+		logger.Error("metrics setup error", "error", err)
+		os.Exit(1)
+	}
+	otel.SetMeterProvider(meterProvider)
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -53,6 +60,7 @@ func main() {
 	}
 
 	router := chi.NewRouter()
+	router.Use(gatewayHTTPMiddleware())
 	router.Get("/login", func(w http.ResponseWriter, r *http.Request) {
 		browser.Challenge(w, r, "/")
 	})
@@ -101,7 +109,16 @@ func main() {
 	if err := shutdownHTTPServer(srv, publicShutdownTimeout); err != nil {
 		logger.Error("shutdown error", "error", err)
 	}
+	metricsShutdownDone := make(chan error, 1)
+	go func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), managementShutdownTimeout)
+		defer cancel()
+		metricsShutdownDone <- meterProvider.Shutdown(shutdownCtx)
+	}()
 	if err := shutdownHTTPServer(managementSrv, managementShutdownTimeout); err != nil {
 		logger.Error("management shutdown error", "error", err)
+	}
+	if err := <-metricsShutdownDone; err != nil {
+		logger.Error("metrics shutdown error", "error", err)
 	}
 }

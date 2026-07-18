@@ -40,6 +40,14 @@ lifecycle:
 env:
   - name: PORT
     value: "8080"
+  - name: OTEL_EXPORTER_OTLP_ENDPOINT
+    value: "http://otel-collector-opentelemetry-collector:4317"
+  - name: OTEL_EXPORTER_OTLP_PROTOCOL
+    value: "grpc"
+  - name: OTEL_SERVICE_NAME
+    value: "api-gateway"
+  - name: OTEL_RESOURCE_ATTRIBUTES
+    value: "deployment.environment=production,service.version=v1"
   - name: HOTEL_SERVICE_URL
     value: "http://hotel-service.team-04.svc.cluster.local"
   - name: BOOKING_SERVICE_URL
