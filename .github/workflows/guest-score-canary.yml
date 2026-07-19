@@ -119,9 +119,13 @@ jobs:
       - name: Simulate unhealthy canary
         if: ${{ inputs.simulate_unhealthy }}
         run: |
-          kubectl scale deployment/"$CANARY_RELEASE" \
-            -n "$NAMESPACE" \
-            --replicas=0
+          helm upgrade "$CANARY_RELEASE" ./helm/service \
+            --namespace "$NAMESPACE" \
+            --reuse-values \
+            --set replicaCount=0 \
+            --atomic \
+            --wait \
+            --timeout "$HELM_TIMEOUT"
 
       - name: Check canary health
         id: health
