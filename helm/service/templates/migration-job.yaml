@@ -31,7 +31,7 @@ spec:
       {{- if .Values.cloudSqlProxy.enabled }}
       initContainers:
         - name: cloud-sql-proxy
-          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.14.2
+          image: {{ .Values.cloudSqlProxy.image }}
           restartPolicy: Always
           args:
             - "--structured-logs"
