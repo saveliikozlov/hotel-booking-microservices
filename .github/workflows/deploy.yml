@@ -16,6 +16,7 @@ on:
       - 'shared/**'
       - 'helm/service/**'
       - 'helm/topology/**'
+      - 'pacts/**'
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/deploy.yml'
@@ -96,6 +97,7 @@ jobs:
             guest:
               - 'migrations/**'
               - 'services/guest/**'
+              - 'pacts/**'
               - 'shared/**'
               - 'helm/service/**'
               - 'go.mod'

@@ -44,27 +44,28 @@ func (s *Service) Evaluate(ctx context.Context, req EvaluationRequest) (Evaluati
 
 	var profile GuestProfile
 	var room RoomProfile
+	var guestErr error
+	var roomErr error
 	for range 2 {
 		select {
 		case result := <-guestCh:
 			if errors.Is(result.err, ErrGuestNotFound) {
 				return Evaluation{GuestID: req.GuestID, RoomID: req.RoomID, Score: 0, Decision: DecisionDeclined, Reasons: []string{"guest_not_found"}}, nil
 			}
-			if result.err != nil {
-				return Evaluation{}, errors.Join(ErrSignalUnavailable, result.err)
-			}
 			profile = result.profile
+			guestErr = result.err
 		case result := <-roomCh:
 			if errors.Is(result.err, ErrRoomNotFound) {
 				return Evaluation{GuestID: req.GuestID, RoomID: req.RoomID, Score: 0, Decision: DecisionDeclined, Reasons: []string{"room_not_found"}}, nil
 			}
-			if result.err != nil {
-				return Evaluation{}, errors.Join(ErrSignalUnavailable, result.err)
-			}
 			room = result.room
+			roomErr = result.err
 		case <-ctx.Done():
 			return Evaluation{}, errors.Join(ErrSignalUnavailable, ctx.Err())
 		}
+	}
+	if ctx.Err() != nil {
+		return Evaluation{}, errors.Join(ErrSignalUnavailable, ctx.Err())
 	}
 	if profile.ID == uuid.Nil {
 		profile.ID = req.GuestID
@@ -72,5 +73,14 @@ func (s *Service) Evaluate(ctx context.Context, req EvaluationRequest) (Evaluati
 	if room.ID == uuid.Nil {
 		room.ID = req.RoomID
 	}
-	return score(s.clock(), profile, room, req), nil
+	result := score(s.clock(), profile, room, req)
+	if guestErr != nil {
+		result.Degraded = true
+		result.Reasons = append(result.Reasons, "guest_signal_unavailable")
+	}
+	if roomErr != nil {
+		result.Degraded = true
+		result.Reasons = append(result.Reasons, "room_signal_unavailable")
+	}
+	return result, nil
 }
