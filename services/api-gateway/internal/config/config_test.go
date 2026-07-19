@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/config"
 )
@@ -38,6 +39,9 @@ func TestLoadDefaultsPort(t *testing.T) {
 	if cfg.OIDCBackchannelInsecureSkipVerify {
 		t.Fatal("OIDCBackchannelInsecureSkipVerify = true, want false")
 	}
+	if cfg.RateLimit.Limit != 10 || cfg.RateLimit.Period != time.Second {
+		t.Fatalf("RateLimit = %+v, want 10 requests per second", cfg.RateLimit)
+	}
 }
 
 func TestLoadReadsEnv(t *testing.T) {
@@ -49,6 +53,7 @@ func TestLoadReadsEnv(t *testing.T) {
 	t.Setenv("OIDC_ISSUER_URL", "https://issuer.example/realms/team-04")
 	t.Setenv("OIDC_AUDIENCE", "api-client")
 	t.Setenv("OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY", "true")
+	t.Setenv("RATE_LIMIT", "25-M")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -81,6 +86,9 @@ func TestLoadReadsEnv(t *testing.T) {
 	if !cfg.OIDCBackchannelInsecureSkipVerify {
 		t.Fatal("OIDCBackchannelInsecureSkipVerify = false, want true")
 	}
+	if cfg.RateLimit.Limit != 25 || cfg.RateLimit.Period != time.Minute {
+		t.Fatalf("RateLimit = %+v, want 25 requests per minute", cfg.RateLimit)
+	}
 }
 
 func TestLoadRejectsInvalidBoolEnv(t *testing.T) {
@@ -88,6 +96,22 @@ func TestLoadRejectsInvalidBoolEnv(t *testing.T) {
 
 	if _, err := config.Load(); err == nil {
 		t.Fatal("Load should reject invalid OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY")
+	}
+}
+
+func TestLoadRejectsInvalidRateLimit(t *testing.T) {
+	t.Setenv("RATE_LIMIT", "ten-per-second")
+
+	if _, err := config.Load(); err == nil {
+		t.Fatal("Load should reject invalid RATE_LIMIT")
+	}
+}
+
+func TestLoadRejectsZeroRateLimit(t *testing.T) {
+	t.Setenv("RATE_LIMIT", "0-S")
+
+	if _, err := config.Load(); err == nil {
+		t.Fatal("Load should reject zero RATE_LIMIT")
 	}
 }
 

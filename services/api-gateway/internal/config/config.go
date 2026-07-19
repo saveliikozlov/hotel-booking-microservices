@@ -5,6 +5,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/ulule/limiter/v3"
 )
 
 type Config struct {
@@ -19,12 +21,20 @@ type Config struct {
 	OIDCClientSecret                  string
 	GatewayBaseURL                    string
 	OIDCBackchannelInsecureSkipVerify bool
+	RateLimit                         limiter.Rate
 }
 
 func Load() (Config, error) {
 	insecureBackchannel, err := getenvBool("OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY", false)
 	if err != nil {
 		return Config{}, err
+	}
+	rateLimit, err := limiter.NewRateFromFormatted(getenv("RATE_LIMIT", "10-S"))
+	if err != nil {
+		return Config{}, fmt.Errorf("RATE_LIMIT must use <requests>-<S|M|H|D>: %w", err)
+	}
+	if rateLimit.Limit < 1 {
+		return Config{}, fmt.Errorf("RATE_LIMIT requests must be greater than zero")
 	}
 
 	return Config{
@@ -39,6 +49,7 @@ func Load() (Config, error) {
 		OIDCClientSecret:                  os.Getenv("OIDC_CLIENT_SECRET"),
 		GatewayBaseURL:                    getenv("GATEWAY_BASE_URL", "https://team-04.api.34.116.253.250.nip.io"),
 		OIDCBackchannelInsecureSkipVerify: insecureBackchannel,
+		RateLimit:                         rateLimit,
 	}, nil
 }
 

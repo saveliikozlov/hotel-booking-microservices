@@ -12,9 +12,11 @@ import (
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/config"
 	gatewayproxy "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/proxy"
+	gatewayratelimit "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/ratelimit"
 	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/auth"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/go-chi/chi/v5"
+	"github.com/ulule/limiter/v3/drivers/store/memory"
 	"go.opentelemetry.io/otel"
 )
 
@@ -70,7 +72,11 @@ func main() {
 		HotelServiceURL:      cfg.HotelServiceURL,
 		BookingServiceURL:    cfg.BookingServiceURL,
 		GuestScoreServiceURL: cfg.GuestScoreServiceURL,
-	}, gatewayauth.RequireUser(bearer, browser), gatewayauth.RequireRole("customer"))
+	},
+		gatewayauth.RequireUser(bearer, browser),
+		gatewayauth.RequireRole("customer"),
+		gatewayratelimit.New(memory.NewStore(), cfg.RateLimit, logger),
+	)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),
