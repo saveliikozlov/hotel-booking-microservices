@@ -24,34 +24,6 @@ on:
       - '.github/workflows/reusable-deploy-service.yml'
       - '.github/workflows/reusable-topology-gate.yml'
       - '.github/workflows/reusable-publish-chart.yml'
-  pull_request:
-    branches: [develop, assignment-10]
-    paths:
-      - 'migrations/**'
-      - 'services/admin-gateway/**'
-      - 'services/analytics/**'
-      - 'services/api-gateway/**'
-      - 'services/booking/**'
-      - 'services/guest/**'
-      - 'services/guest-score/**'
-      - 'services/hotel/**'
-      - 'services/notification/**'
-      - 'services/topology-migrator/**'
-      - 'shared/**'
-      - 'helm/service/**'
-      - 'helm/topology/**'
-      - 'go.mod'
-      - 'go.sum'
-      - 'docs/booking/**'
-      - 'docs/guest/**'
-      - 'docs/hotel/**'
-      - 'docs/notification/**'
-      - '.github/workflows/deploy.yml'
-      - '.github/workflows/reusable-ci.yml'
-      - '.github/workflows/reusable-build-service.yml'
-      - '.github/workflows/reusable-deploy-service.yml'
-      - '.github/workflows/reusable-topology-gate.yml'
-
 permissions:
   contents: read
   id-token: write
