@@ -42,6 +42,12 @@ func TestLoadDefaultsPort(t *testing.T) {
 	if cfg.RateLimit.Limit != 10 || cfg.RateLimit.Period != time.Second {
 		t.Fatalf("RateLimit = %+v, want 10 requests per second", cfg.RateLimit)
 	}
+	if cfg.RedisAddress != "redis-master.team-04.svc.cluster.local:6379" {
+		t.Fatalf("RedisAddress = %q", cfg.RedisAddress)
+	}
+	if cfg.RedisPassword != "" {
+		t.Fatalf("RedisPassword = %q, want empty default", cfg.RedisPassword)
+	}
 }
 
 func TestLoadReadsEnv(t *testing.T) {
@@ -54,6 +60,8 @@ func TestLoadReadsEnv(t *testing.T) {
 	t.Setenv("OIDC_AUDIENCE", "api-client")
 	t.Setenv("OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY", "true")
 	t.Setenv("RATE_LIMIT", "25-M")
+	t.Setenv("REDIS_ADDRESS", "redis.internal:6380")
+	t.Setenv("REDIS_PASSWORD", "redis-secret")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -88,6 +96,12 @@ func TestLoadReadsEnv(t *testing.T) {
 	}
 	if cfg.RateLimit.Limit != 25 || cfg.RateLimit.Period != time.Minute {
 		t.Fatalf("RateLimit = %+v, want 25 requests per minute", cfg.RateLimit)
+	}
+	if cfg.RedisAddress != "redis.internal:6380" {
+		t.Fatalf("RedisAddress = %q", cfg.RedisAddress)
+	}
+	if cfg.RedisPassword != "redis-secret" {
+		t.Fatalf("RedisPassword = %q", cfg.RedisPassword)
 	}
 }
 

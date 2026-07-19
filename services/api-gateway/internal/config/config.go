@@ -22,6 +22,8 @@ type Config struct {
 	GatewayBaseURL                    string
 	OIDCBackchannelInsecureSkipVerify bool
 	RateLimit                         limiter.Rate
+	RedisAddress                      string
+	RedisPassword                     string
 }
 
 func Load() (Config, error) {
@@ -50,6 +52,8 @@ func Load() (Config, error) {
 		GatewayBaseURL:                    getenv("GATEWAY_BASE_URL", "https://team-04.api.34.116.253.250.nip.io"),
 		OIDCBackchannelInsecureSkipVerify: insecureBackchannel,
 		RateLimit:                         rateLimit,
+		RedisAddress:                      getenv("REDIS_ADDRESS", "redis-master.team-04.svc.cluster.local:6379"),
+		RedisPassword:                     os.Getenv("REDIS_PASSWORD"),
 	}, nil
 }
 

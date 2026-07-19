@@ -16,7 +16,6 @@ import (
 	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/auth"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/go-chi/chi/v5"
-	"github.com/ulule/limiter/v3/drivers/store/memory"
 	"go.opentelemetry.io/otel"
 )
 
@@ -60,6 +59,16 @@ func main() {
 		logger.Error("browser auth setup error", "error", err)
 		os.Exit(1)
 	}
+	rateLimitStore, redisClient, err := gatewayratelimit.NewRedisStore(cfg.RedisAddress, cfg.RedisPassword)
+	if err != nil {
+		logger.Error("rate-limit store setup error", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := redisClient.Close(); err != nil {
+			logger.Error("redis client close error", "error", err)
+		}
+	}()
 
 	router := chi.NewRouter()
 	router.Use(gatewayHTTPMiddleware())
@@ -75,7 +84,7 @@ func main() {
 	},
 		gatewayauth.RequireUser(bearer, browser),
 		gatewayauth.RequireRole("customer"),
-		gatewayratelimit.New(memory.NewStore(), cfg.RateLimit, logger),
+		gatewayratelimit.New(rateLimitStore, cfg.RateLimit, logger),
 	)
 
 	srv := &http.Server{

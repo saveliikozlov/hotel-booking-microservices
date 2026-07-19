@@ -221,4 +221,10 @@ Run the workflow with `simulate_unhealthy` enabled and keep the same booking tra
 
 Stable and canary run against the same services, message contracts, database, and probe layout during the bake. A canary that removes a field, renames a message, drops a database column, or moves a shared probe before stable understands the change can break stable traffic. Expand-contract keeps both versions compatible: add the new shape first, deploy code that accepts old and new forms, migrate traffic and data, then remove the old shape after stable no longer uses it.
 
+## Shared ApiGateway rate-limit counter
+
+ApiGateway uses `github.com/ulule/limiter/v3` with its official `drivers/store/redis` store. Every replica connects to `redis-master.team-04.svc.cluster.local:6379` and reads the password from the `redis` Secret key `redis-password`. The chart contains only the Secret reference, never the credential.
+
+All replicas use the Redis prefix `team-04:api-gateway:rate-limit`. Authenticated requests are partitioned by the JWT subject as `sub:<subject>`; the fallback key is `ip:<address>`. Ulule updates the prefixed Redis key atomically, so the configured `RATE_LIMIT` is one quota per client across the whole ApiGateway Deployment. Adding replicas increases capacity without multiplying the effective quota.
+
 *AI helped with commands, writing helm manifests and testing/debigging, everything was verified.*
