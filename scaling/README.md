@@ -195,4 +195,30 @@ The rollout must finish while k6 continues to report 200 responses. Compare the 
 
 A verified two-minute rollout run completed 20,670 requests with 100% successful checks and no 5xx responses. k6 reported p95 at 149.35 ms and p99 at 206.39 ms. Grafana reported a 0% 5xx rate throughout the rollout.
 
+## GuestScoreService canary promotion and rollback
+
+The `GuestScore canary` GitHub Actions workflow builds the selected commit and deploys it as `guest-score-service-canary`. The canary uses one replica, no HPA, no ingress, and the same service account as stable. The stable release keeps two replicas. Linkerd sends 20% of calls through the service's `HTTPRoute` to the canary.
+
+The workflow waits for the canary rollout, enables the 80/20 route, and bakes for the configured period. Its health check requires one desired and one available canary replica. A healthy canary updates stable to the candidate image before removing the route and canary release. A failed check removes canary traffic and the canary release, then verifies that the stable image did not change.
+
+### Run a healthy promotion
+
+If you want to run both health/unhealty promotions sequentially, run the unhealthy rollback below first. Rollback leaves stable on the old image, so the same candidate can then be promoted.
+
+1. Open GitHub and select **Actions → GuestScore canary → Run workflow**.
+2. Select a commit or branch whose image is not already running on stable. The workflow stops before deployment if the candidate and stable images match.
+3. Keep `bake_seconds` at `60` and `simulate_unhealthy` disabled.
+4. Run the workflow and open **Bake, check, and promote or roll back**.
+5. While **Bake canary** is running, keep sending valid booking creation requests through ApiGateway. BookingService evaluates every new booking through GuestScoreService, so Linkerd splits those internal calls between stable and canary.
+
+The final `Promote healthy canary` log and workflow summary show the candidate image on stable, 100% traffic returned to stable, and both the canary Deployment and `HTTPRoute` removed.
+
+### Run an unhealthy rollback
+
+Run the workflow with `simulate_unhealthy` enabled and keep the same booking traffic active during the bake. After the bake, the workflow scales the canary to zero so the health check fails. The workflow summary prints the stable image before and after rollback and confirms removal of the route and canary release.
+
+### Expand-contract during overlap
+
+Stable and canary run against the same services, message contracts, database, and probe layout during the bake. A canary that removes a field, renames a message, drops a database column, or moves a shared probe before stable understands the change can break stable traffic. Expand-contract keeps both versions compatible: add the new shape first, deploy code that accepts old and new forms, migrate traffic and data, then remove the old shape after stable no longer uses it.
+
 *AI helped with commands, writing helm manifests and testing/debigging, everything was verified.*
