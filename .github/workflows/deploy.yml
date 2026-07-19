@@ -365,7 +365,7 @@ jobs:
   publish-chart:
     name: Publish service chart
     needs: [changes, ci]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/assignment-10') && needs.changes.outputs.chart == 'true' && needs.ci.result == 'success'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.chart == 'true' && needs.ci.result == 'success'
     uses: ./.github/workflows/reusable-publish-chart.yml
     with:
       chart: helm/service
