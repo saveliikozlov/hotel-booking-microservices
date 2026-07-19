@@ -25,7 +25,7 @@ on:
       - '.github/workflows/reusable-topology-gate.yml'
       - '.github/workflows/reusable-publish-chart.yml'
   pull_request:
-    branches: [develop]
+    branches: [develop, assignment-10]
     paths:
       - 'migrations/**'
       - 'services/admin-gateway/**'
@@ -179,7 +179,7 @@ jobs:
   build-analytics:
     name: Build AnalyticsService
     needs: [changes, ci]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.analytics == 'true'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/assignment-10') && needs.changes.outputs.analytics == 'true'
     uses: ./.github/workflows/reusable-build-service.yml
     with:
       service: analytics-service
@@ -189,7 +189,7 @@ jobs:
   build-admin-gateway:
     name: Build AdminGateway
     needs: [changes, ci]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.admin_gateway == 'true'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/assignment-10') && needs.changes.outputs.admin_gateway == 'true'
     uses: ./.github/workflows/reusable-build-service.yml
     with:
       service: admin-gateway
@@ -199,7 +199,7 @@ jobs:
   build-api-gateway:
     name: Build ApiGateway
     needs: [changes, ci]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.api_gateway == 'true'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/assignment-10') && needs.changes.outputs.api_gateway == 'true'
     uses: ./.github/workflows/reusable-build-service.yml
     with:
       service: api-gateway
@@ -209,7 +209,7 @@ jobs:
   build-booking:
     name: Build BookingService
     needs: [changes, ci]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.booking == 'true'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/assignment-10') && needs.changes.outputs.booking == 'true'
     uses: ./.github/workflows/reusable-build-service.yml
     with:
       service: booking-service
@@ -219,7 +219,7 @@ jobs:
   build-guest:
     name: Build GuestService
     needs: [changes, ci]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.guest == 'true'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/assignment-10') && needs.changes.outputs.guest == 'true'
     uses: ./.github/workflows/reusable-build-service.yml
     with:
       service: guest-service
@@ -229,7 +229,7 @@ jobs:
   build-guest-score:
     name: Build GuestScoreService
     needs: [changes, ci]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.guest_score == 'true'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/assignment-10') && needs.changes.outputs.guest_score == 'true'
     uses: ./.github/workflows/reusable-build-service.yml
     with:
       service: guest-score-service
@@ -239,7 +239,7 @@ jobs:
   build-hotel:
     name: Build HotelService
     needs: [changes, ci]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.hotel == 'true'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/assignment-10') && needs.changes.outputs.hotel == 'true'
     uses: ./.github/workflows/reusable-build-service.yml
     with:
       service: hotel-service
@@ -249,7 +249,7 @@ jobs:
   build-notification:
     name: Build NotificationService
     needs: [changes, ci]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.notification == 'true'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/assignment-10') && needs.changes.outputs.notification == 'true'
     uses: ./.github/workflows/reusable-build-service.yml
     with:
       service: notification-service
@@ -259,7 +259,7 @@ jobs:
   topology:
     name: Gate on RabbitMQ topology
     needs: [changes, ci]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.ci.result == 'success'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/assignment-10') && needs.ci.result == 'success'
     uses: ./.github/workflows/reusable-topology-gate.yml
     with:
       deploy: ${{ needs.changes.outputs.topology == 'true' }}
@@ -365,7 +365,7 @@ jobs:
   publish-chart:
     name: Publish service chart
     needs: [changes, ci]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.chart == 'true' && needs.ci.result == 'success'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/assignment-10') && needs.changes.outputs.chart == 'true' && needs.ci.result == 'success'
     uses: ./.github/workflows/reusable-publish-chart.yml
     with:
       chart: helm/service
