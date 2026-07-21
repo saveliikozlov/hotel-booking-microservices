@@ -33,6 +33,72 @@ spec:
       {{- if .Values.serviceAccountName }}
       serviceAccountName: {{ .Values.serviceAccountName }}
       {{- end }}
+      {{- if .Values.vaultIntegration.enabled }}
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      initContainers:
+        - name: vault-secret-init
+          image: "{{ .Values.vaultIntegration.image.repository }}:{{ .Values.vaultIntegration.image.tag }}@{{ .Values.vaultIntegration.image.digest }}"
+          imagePullPolicy: {{ .Values.vaultIntegration.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -ec
+          args:
+            - |
+              set +x
+              token="$(vault write -field=token auth/approle/login \
+                role_id="${VAULT_ROLE_ID}" secret_id="${VAULT_SECRET_ID}")"
+              test -n "${token}"
+              export VAULT_TOKEN="${token}"
+              unset token VAULT_ROLE_ID VAULT_SECRET_ID
+
+              umask 077
+              vault kv get -field="${VAULT_SECRET_KEY}" "${VAULT_SECRET_PATH}" >"${VAULT_OUTPUT_FILE}"
+              test -s "${VAULT_OUTPUT_FILE}"
+              unset VAULT_TOKEN
+              echo "Vault secret delivery: OK"
+          env:
+            - name: VAULT_ADDR
+              value: {{ .Values.vaultIntegration.address | quote }}
+            - name: VAULT_CACERT
+              value: /vault/tls/ca.crt
+            - name: VAULT_ROLE_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.vaultIntegration.credentialsSecretName }}
+                  key: {{ .Values.vaultIntegration.roleIdKey }}
+            - name: VAULT_SECRET_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.vaultIntegration.credentialsSecretName }}
+                  key: {{ .Values.vaultIntegration.secretIdKey }}
+            - name: VAULT_SECRET_PATH
+              value: {{ .Values.vaultIntegration.secretPath | quote }}
+            - name: VAULT_SECRET_KEY
+              value: {{ .Values.vaultIntegration.secretKey | quote }}
+            - name: VAULT_OUTPUT_FILE
+              value: {{ printf "%s/%s" .Values.vaultIntegration.mountPath .Values.vaultIntegration.fileName | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 1000
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            {{- toYaml .Values.vaultIntegration.resources | nindent 12 }}
+          volumeMounts:
+            - name: vault-ca
+              mountPath: /vault/tls
+              readOnly: true
+            - name: vault-secrets
+              mountPath: {{ .Values.vaultIntegration.mountPath }}
+      {{- end }}
       terminationGracePeriodSeconds: {{ $terminationGracePeriodSeconds }}
       containers:
         - name: {{ .Release.Name }}
@@ -63,6 +129,10 @@ spec:
                   name: {{ .secretName }}
                   key: {{ .secretKey }}
             {{- end }}
+            {{- if .Values.vaultIntegration.enabled }}
+            - name: VAULT_SECRET_FILE
+              value: {{ printf "%s/%s" .Values.vaultIntegration.mountPath .Values.vaultIntegration.fileName | quote }}
+            {{- end }}
           resources:
             requests:
               cpu: {{ .Values.resources.requests.cpu }}
@@ -90,6 +160,12 @@ spec:
             periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.readinessProbe.timeoutSeconds }}
             failureThreshold: {{ .Values.readinessProbe.failureThreshold }}
+          {{- if .Values.vaultIntegration.enabled }}
+          volumeMounts:
+            - name: vault-secrets
+              mountPath: {{ .Values.vaultIntegration.mountPath }}
+              readOnly: true
+          {{- end }}
         {{- if .Values.cloudSqlProxy.enabled }}
         - name: cloud-sql-proxy
           image: {{ .Values.cloudSqlProxy.image }}
@@ -120,3 +196,16 @@ spec:
               cpu: 100m
               memory: 128Mi
         {{- end }}
+      {{- if .Values.vaultIntegration.enabled }}
+      volumes:
+        - name: vault-ca
+          secret:
+            secretName: {{ .Values.vaultIntegration.tlsSecretName }}
+            defaultMode: 0444
+            items:
+              - key: {{ .Values.vaultIntegration.caKey }}
+                path: ca.crt
+        - name: vault-secrets
+          emptyDir:
+            medium: Memory
+      {{- end }}

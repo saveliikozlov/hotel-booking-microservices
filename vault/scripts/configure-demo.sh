@@ -87,7 +87,7 @@ vault write "auth/approle/role/${APPROLE_NAME}" \
   token_ttl=15m \
   token_max_ttl=30m \
   secret_id_ttl=720h \
-  secret_id_num_uses=10 >/dev/null
+  secret_id_num_uses=0 >/dev/null
 
 printf '%s' "${VAULT_OPERATOR_PASSWORD}" |
   vault write "auth/userpass/users/${OPERATOR_USERNAME}" \

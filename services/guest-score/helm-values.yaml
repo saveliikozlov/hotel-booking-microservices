@@ -23,6 +23,12 @@ migrations:
 
 serviceAccountName: guest-score-service
 
+podAnnotations:
+  config.linkerd.io/skip-outbound-ports: "8200"
+
+vaultIntegration:
+  enabled: true
+
 env:
   - name: PORT
     value: "8080"

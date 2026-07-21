@@ -81,6 +81,31 @@ envFromSecrets: []
 
 serviceAccountName: ""
 
+vaultIntegration:
+  enabled: false
+  address: https://vault.team-04.svc.cluster.local:8200
+  image:
+    repository: hashicorp/vault
+    tag: "2.0.3"
+    digest: sha256:a296a888b118615dc01d5f1a6846e6d4a7277946caaed5b447008fff5fe06b54
+    pullPolicy: IfNotPresent
+  credentialsSecretName: vault-demo-approle
+  roleIdKey: role-id
+  secretIdKey: secret-id
+  tlsSecretName: vault-tls
+  caKey: ca.crt
+  secretPath: kv/course-demo/test
+  secretKey: message
+  mountPath: /var/run/secrets/vault
+  fileName: course-demo
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
 cloudSqlProxy:
   enabled: false
   autoIamAuthn: false
