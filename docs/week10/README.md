@@ -10,7 +10,7 @@ the same production path and mesh identities as normal customer traffic.
 |--------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------|----------|------------|
 | E1: kill one GuestService replica                      | Linkerd routes calls to the remaining replica. The in-process retry covers requests interrupted during termination, so GuestScore keeps returning HTTP 200 without an error-rate spike.                  | Run 2 RPS, then apply `chaos/podchaos-guest-kill.yaml`.        | Pending  | Pending    |
 | E2: add 3 seconds of HotelService latency              | The 2-second per-attempt timeout ends each slow HotelService attempt. The GuestService leg completes independently, and GuestScore returns a degraded response within the 5-second total request budget. | Run 2 RPS, then apply `chaos/networkchaos-hotel-delay.yaml`.   | Pending  | Pending    |
-| E3: return 5xx from GuestService for half of its calls | Retries handle a bounded number of transient failures. Sustained failures open the circuit breaker, after which GuestScore fails fast and returns degraded results without a retry flood.                | Run 2 RPS and inject 50% HTTP 5xx responses into GuestService. | Pending  | Pending    |
+| E3: return 5xx from GuestService for half of its calls | Sustained downstream failures open the circuit breaker, after which GuestScore fails fast and returns degraded results without a retry flood.                                                             | Run 2 RPS and route 50% of GuestService calls to an always-503 backend. | Both GuestScore replicas opened after 5–6 executions at 50–60% failures. k6 kept receiving HTTP 200 degraded responses. GuestService traffic fell to 0.1 RPS while GuestScore handled 3.0 RPS. | Held: the breaker bounded downstream calls and the evaluator failed fast. Add alerts for breaker state transitions and the degraded-response rate. |
 
 ## Start in-cluster traffic
 
@@ -58,18 +58,22 @@ responses within the total request budget.
 ## E3: return 5xx from GuestService for half of calls
 
 ```sh
-kubectl --context team-04 apply -f chaos/httpchaos-guest-50-percent.yaml
+kubectl --context team-04 apply -f chaos/error-injector.yaml
+kubectl --context team-04 rollout status -n team-04 deployment/error-injector
+kubectl --context team-04 apply -f chaos/faultinject-guest-httproute.yaml
 kubectl --context team-04 logs -n team-04 -l app=guest-score-service \
   -c guest-score-service --since=5m --prefix \
   | grep 'circuit breaker state changed'
-kubectl --context team-04 delete -f chaos/httpchaos-guest-50-percent.yaml
+kubectl --context team-04 apply -f chaos/guest-service-route-restore.yaml
+kubectl --context team-04 delete -f chaos/error-injector.yaml
 ```
 
-The experiment selects one of the two GuestScoreService replicas and replaces
-responses from GuestService with HTTP 503. This affects approximately half of
-the front-door calls while preserving the other replica as the control group.
-The affected replica should log the transition to `open`, return degraded
-evaluations, and stop sending GuestService requests until the breaker recovers.
+The temporary HTTPRoute sends half of GuestService calls to a backend that
+always returns HTTP 503 and leaves the other half on the real service. The route
+does not enable mesh retries, so the application circuit breaker observes the
+failures. GuestScoreService should log the transition to `open`, return
+degraded evaluations, and stop
+sending GuestService requests until the breaker recovers.
 
 ## Observe the experiments
 
