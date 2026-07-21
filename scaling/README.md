@@ -139,11 +139,12 @@ Run one minute without changing the Deployment:
 BASE_URL=https://team-04.api.34.116.253.250.nip.io \
 AUTH_TOKEN="$AUTH_TOKEN" \
 VUS=30 \
+RPS=8 \
 DURATION=1m \
 k6 run --insecure-skip-tls-verify scaling/k6/http-churn.js
 ```
 
-Record the `http_req_duration` p95 and p99 values. The `checks` rate must be 100%, and the `http_5xx` rate must be 0%.
+The script schedules eight requests per second, below ApiGateway's ten-request-per-second limit for the shared token subject. `VUS` provides enough workers to maintain that rate while requests overlap. Record the `http_req_duration` p95 and p99 values. The `checks` rate must be 100%, while `http_429` and `http_5xx` must both be 0%.
 
 ### Delete a pod under load
 
@@ -153,6 +154,7 @@ Create a fresh token, then start the three-minute load test:
 BASE_URL=https://team-04.api.34.116.253.250.nip.io \
 AUTH_TOKEN="$AUTH_TOKEN" \
 VUS=30 \
+RPS=8 \
 DURATION=3m \
 k6 run --insecure-skip-tls-verify scaling/k6/http-churn.js
 ```
