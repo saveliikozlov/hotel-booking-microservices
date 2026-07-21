@@ -1,0 +1,17 @@
+# Hypothesis: killing one GuestService replica will not cause user-visible
+# GuestScore failures. Linkerd will route new calls to the remaining replica,
+# and the in-process resilience pipeline will cover requests interrupted during
+# the pod termination window.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: guest-service-pod-kill
+  namespace: team-04
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces:
+      - team-04
+    labelSelectors:
+      app: guest-service

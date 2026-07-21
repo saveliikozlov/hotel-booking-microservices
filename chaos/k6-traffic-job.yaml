@@ -1,0 +1,44 @@
+# Mount chaos/k6-generate-traffic.js as a ConfigMap before creating this Job.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6-traffic
+  namespace: team-04
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      annotations:
+        linkerd.io/inject: enabled
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: k6
+          image: grafana/k6:latest
+          args: ["run", "/scripts/k6-generate-traffic.js"]
+          env:
+            - name: API_GATEWAY_URL
+              value: http://api-gateway
+            - name: KEYCLOAK_TOKEN_URL
+              value: https://keycloak.34.116.253.250.nip.io/realms/team-04/protocol/openid-connect/token
+            - name: KEYCLOAK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-oidc-secret
+                  key: Oidc__ClientSecret
+            - name: KEYCLOAK_USERNAME
+              value: alice
+            - name: KEYCLOAK_PASSWORD
+              value: alice
+            - name: RPS
+              value: "2"
+            - name: DURATION
+              value: 5m
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: k6-traffic-script
