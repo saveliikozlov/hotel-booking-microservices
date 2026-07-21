@@ -3,6 +3,7 @@ package resilience
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/failsafe-go/failsafe-go"
@@ -71,6 +72,16 @@ func New(dependency string, settings Settings) *Pipeline {
 			settings.CircuitBreakerSamplingPeriod,
 		).
 		WithDelay(settings.CircuitBreakerOpenDuration).
+		OnStateChanged(func(event circuitbreaker.StateChangedEvent) {
+			slog.Info("circuit breaker state changed",
+				"dependency", dependency,
+				"previous_state", event.OldState.String(),
+				"state", event.NewState.String(),
+				"executions", event.Metrics().Executions(),
+				"failures", event.Metrics().Failures(),
+				"failure_rate", event.Metrics().FailureRate(),
+			)
+		}).
 		Build()
 	return &Pipeline{
 		dependency: dependency,

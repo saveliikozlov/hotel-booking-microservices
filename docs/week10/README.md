@@ -55,6 +55,22 @@ Expect traces to show the HotelService attempt timing out near 2 seconds. The
 GuestService leg should still complete, and k6 should record HTTP 200 degraded
 responses within the total request budget.
 
+## E3: return 5xx from GuestService for half of calls
+
+```sh
+kubectl --context team-04 apply -f chaos/httpchaos-guest-50-percent.yaml
+kubectl --context team-04 logs -n team-04 -l app=guest-score-service \
+  -c guest-score-service --since=5m --prefix \
+  | grep 'circuit breaker state changed'
+kubectl --context team-04 delete -f chaos/httpchaos-guest-50-percent.yaml
+```
+
+The experiment selects one of the two GuestScoreService replicas and replaces
+responses from GuestService with HTTP 503. This affects approximately half of
+the front-door calls while preserving the other replica as the control group.
+The affected replica should log the transition to `open`, return degraded
+evaluations, and stop sending GuestService requests until the breaker recovers.
+
 ## Observe the experiments
 
 ```sh
