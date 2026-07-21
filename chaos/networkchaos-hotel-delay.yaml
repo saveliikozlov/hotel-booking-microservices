@@ -13,7 +13,15 @@ spec:
     namespaces:
       - team-04
     labelSelectors:
-      app: hotel-service
+      app: guest-score-service
+  direction: to
+  target:
+    mode: all
+    selector:
+      namespaces:
+        - team-04
+      labelSelectors:
+        app: hotel-service
   delay:
     latency: 3s
     correlation: "0"

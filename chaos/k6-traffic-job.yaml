@@ -20,7 +20,7 @@ spec:
             - name: API_GATEWAY_URL
               value: http://api-gateway
             - name: KEYCLOAK_TOKEN_URL
-              value: https://keycloak.34.116.253.250.nip.io/realms/team-04/protocol/openid-connect/token
+              value: http://keycloak.auth.svc.cluster.local/realms/team-04/protocol/openid-connect/token
             - name: KEYCLOAK_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
