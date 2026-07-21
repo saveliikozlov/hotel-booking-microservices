@@ -1,0 +1,82 @@
+{
+  "consumer": {
+    "name": "GuestScoreService"
+  },
+  "interactions": [
+    {
+      "description": "a request for a known room",
+      "providerStates": [
+        {
+          "name": "the contract room exists"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/api/rooms/8d729b14-7dd3-4d64-8c72-24bc35fb25d3"
+      },
+      "response": {
+        "body": {
+          "id": "8d729b14-7dd3-4d64-8c72-24bc35fb25d3",
+          "maxGuests": 2,
+          "pricePerNightCents": 12500,
+          "type": "Double"
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.maxGuests": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.pricePerNightCents": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "a request for a missing room",
+      "providerStates": [
+        {
+          "name": "the contract room does not exist"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/api/rooms/ea37f34a-66c8-43b1-b852-d83251e2b491"
+      },
+      "response": {
+        "status": 404
+      }
+    }
+  ],
+  "metadata": {
+    "pact-go": {
+      "version": "2.5.1"
+    },
+    "pactRust": {
+      "ffi": "0.4.28",
+      "mockserver": "1.2.16",
+      "models": "1.3.5"
+    },
+    "pactSpecification": {
+      "version": "3.0.0"
+    }
+  },
+  "provider": {
+    "name": "HotelService"
+  }
+}

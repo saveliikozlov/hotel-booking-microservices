@@ -117,6 +117,7 @@ jobs:
             hotel:
               - 'migrations/**'
               - 'services/hotel/**'
+              - 'pacts/**'
               - 'shared/**'
               - 'helm/service/**'
               - 'go.mod'
