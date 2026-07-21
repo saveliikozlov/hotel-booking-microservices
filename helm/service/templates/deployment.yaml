@@ -102,6 +102,9 @@ spec:
             {{- if .Values.cloudSqlProxy.autoIamAuthn }}
             - "--auto-iam-authn"
             {{- end }}
+            {{- if .Values.cloudSqlProxy.privateIp }}
+            - "--private-ip"
+            {{- end }}
             - {{ .Values.cloudSqlProxy.instanceConnectionName | quote }}
           startupProbe:
             httpGet:

@@ -84,5 +84,6 @@ serviceAccountName: ""
 cloudSqlProxy:
   enabled: false
   autoIamAuthn: false
+  privateIp: false
   image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.14.2
   instanceConnectionName: ""  # e.g. project:region:instance
