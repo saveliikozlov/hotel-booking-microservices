@@ -1,0 +1,6 @@
+apiVersion: v2
+name: vault
+description: Namespace-scoped standalone Vault for the team-04 course demo
+type: application
+version: 0.1.0
+appVersion: "2.0.3"

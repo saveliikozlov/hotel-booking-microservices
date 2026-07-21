@@ -1,0 +1,15 @@
+Vault chart rendered for namespace {{ .Release.Namespace }}.
+
+Required existing Secret:
+  {{ .Values.tls.secretName }} with keys {{ .Values.tls.caKey }}, {{ .Values.tls.certKey }}, and {{ .Values.tls.privateKeyKey }}
+
+The first install intentionally starts sealed and uninitialized. Do not initialize Vault in CI.
+
+Operator access:
+  kubectl -n {{ .Release.Namespace }} port-forward pod/{{ include "vault.fullname" . }}-0 {{ .Values.service.port }}:{{ .Values.service.port }}
+  export VAULT_ADDR=https://127.0.0.1:{{ .Values.service.port }}
+  export VAULT_CACERT="$PWD/vault/.private/tls/ca.crt"
+  export VAULT_TLS_SERVER_NAME={{ include "vault.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local
+
+Never print or commit the initialization output, unseal key, initial root token, TLS private keys,
+or AppRole SecretID.

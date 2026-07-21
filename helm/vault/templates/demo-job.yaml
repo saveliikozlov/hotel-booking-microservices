@@ -1,0 +1,110 @@
+{{- if .Values.demo.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "vault.demoJobName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "vault.labels" . | nindent 4 }}
+    app.kubernetes.io/component: demo
+spec:
+  backoffLimit: {{ .Values.demo.backoffLimit }}
+  ttlSecondsAfterFinished: {{ .Values.demo.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "vault.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: demo
+      annotations:
+        linkerd.io/inject: "disabled"
+    spec:
+      serviceAccountName: {{ include "vault.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: vault-demo
+          image: {{ include "vault.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -ec
+          args:
+            - |
+              set +x
+              token="$(vault write -field=token auth/approle/login \
+                role_id="${VAULT_ROLE_ID}" secret_id="${VAULT_SECRET_ID}")"
+              test -n "${token}"
+              export VAULT_TOKEN="${token}"
+              unset token VAULT_ROLE_ID VAULT_SECRET_ID
+
+              vault kv get -field="${DEMO_SECRET_KEY}" "${DEMO_SECRET_PATH}" >/dev/null
+
+              allowed_caps="$(vault token capabilities "${DEMO_SECRET_API_PATH}")"
+              case "${allowed_caps}" in
+                *read*) ;;
+                *) echo "Expected read capability is missing" >&2; exit 1 ;;
+              esac
+              case "${allowed_caps}" in
+                *create*|*update*|*delete*|*sudo*)
+                  echo "Unexpected write capability detected" >&2
+                  exit 1
+                  ;;
+              esac
+
+              denied_caps="$(vault token capabilities "${DEMO_DENIED_API_PATH}")"
+              test "${denied_caps}" = "deny"
+
+              unset VAULT_TOKEN
+              echo "Vault authentication: OK"
+              echo "Allowed secret read: OK"
+              echo "Policy restrictions: OK"
+          env:
+            - name: VAULT_ADDR
+              value: https://{{ include "vault.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.service.port }}
+            - name: VAULT_CACERT
+              value: /vault/tls/ca.crt
+            - name: VAULT_ROLE_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.demo.credentialsSecretName }}
+                  key: {{ .Values.demo.roleIdKey }}
+            - name: VAULT_SECRET_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.demo.credentialsSecretName }}
+                  key: {{ .Values.demo.secretIdKey }}
+            - name: DEMO_SECRET_PATH
+              value: {{ .Values.demo.secretPath | quote }}
+            - name: DEMO_SECRET_API_PATH
+              value: {{ .Values.demo.secretApiPath | quote }}
+            - name: DEMO_DENIED_API_PATH
+              value: {{ .Values.demo.deniedApiPath | quote }}
+            - name: DEMO_SECRET_KEY
+              value: {{ .Values.demo.secretKey | quote }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.demo.resources | nindent 12 }}
+          volumeMounts:
+            - name: tls-ca
+              mountPath: /vault/tls
+              readOnly: true
+            - name: home
+              mountPath: /home/vault
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tls-ca
+          secret:
+            secretName: {{ .Values.tls.secretName }}
+            defaultMode: 0444
+            items:
+              - key: {{ .Values.tls.caKey }}
+                path: ca.crt
+        - name: home
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+{{- end }}

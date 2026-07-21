@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "replicaCount",
+    "image",
+    "serviceAccount",
+    "podAnnotations",
+    "podSecurityContext",
+    "containerSecurityContext",
+    "resources",
+    "terminationGracePeriodSeconds",
+    "service",
+    "dataStorage",
+    "tls",
+    "vault",
+    "probes",
+    "demo"
+  ],
+  "properties": {
+    "replicaCount": {
+      "type": "integer",
+      "const": 1
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag", "digest", "pullPolicy"],
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string", "minLength": 1},
+        "digest": {
+          "type": "string",
+          "pattern": "^(|sha256:[a-f0-9]{64})$"
+        },
+        "pullPolicy": {
+          "type": "string",
+          "enum": ["Always", "IfNotPresent", "Never"]
+        }
+      }
+    },
+    "nameOverride": {"type": "string"},
+    "fullnameOverride": {"type": "string"},
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["create", "name", "automountServiceAccountToken"],
+      "properties": {
+        "create": {"type": "boolean"},
+        "name": {"type": "string"},
+        "automountServiceAccountToken": {"type": "boolean", "const": false}
+      }
+    },
+    "podAnnotations": {
+      "type": "object",
+      "additionalProperties": {"type": "string"}
+    },
+    "podSecurityContext": {"type": "object"},
+    "containerSecurityContext": {"type": "object"},
+    "resources": {"type": "object"},
+    "terminationGracePeriodSeconds": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "clusterPort"],
+      "properties": {
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "clusterPort": {"type": "integer", "minimum": 1, "maximum": 65535}
+      }
+    },
+    "dataStorage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["storageClassName", "accessMode", "size"],
+      "properties": {
+        "storageClassName": {"type": "string", "minLength": 1},
+        "accessMode": {
+          "type": "string",
+          "enum": ["ReadWriteOnce", "ReadWriteOncePod"]
+        },
+        "size": {"type": "string", "pattern": "^[1-9][0-9]*(Mi|Gi|Ti)$"}
+      }
+    },
+    "tls": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["secretName", "caKey", "certKey", "privateKeyKey"],
+      "properties": {
+        "secretName": {"type": "string", "minLength": 1},
+        "caKey": {"type": "string", "minLength": 1},
+        "certKey": {"type": "string", "minLength": 1},
+        "privateKeyKey": {"type": "string", "minLength": 1}
+      }
+    },
+    "vault": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["logLevel", "defaultLeaseTtl", "maxLeaseTtl"],
+      "properties": {
+        "logLevel": {
+          "type": "string",
+          "enum": ["trace", "debug", "info", "warn", "error"]
+        },
+        "defaultLeaseTtl": {"type": "string", "minLength": 2},
+        "maxLeaseTtl": {"type": "string", "minLength": 2}
+      }
+    },
+    "probes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startup", "liveness", "readiness"],
+      "properties": {
+        "startup": {"type": "object"},
+        "liveness": {"type": "object"},
+        "readiness": {"type": "object"}
+      }
+    },
+    "demo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "credentialsSecretName",
+        "roleIdKey",
+        "secretIdKey",
+        "secretPath",
+        "secretApiPath",
+        "deniedApiPath",
+        "secretKey",
+        "backoffLimit",
+        "ttlSecondsAfterFinished",
+        "resources"
+      ],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "credentialsSecretName": {"type": "string", "minLength": 1},
+        "roleIdKey": {"type": "string", "minLength": 1},
+        "secretIdKey": {"type": "string", "minLength": 1},
+        "secretPath": {"type": "string", "minLength": 1},
+        "secretApiPath": {"type": "string", "minLength": 1},
+        "deniedApiPath": {"type": "string", "minLength": 1},
+        "secretKey": {"type": "string", "minLength": 1},
+        "backoffLimit": {"type": "integer", "minimum": 0},
+        "ttlSecondsAfterFinished": {"type": "integer", "minimum": 0},
+        "resources": {"type": "object"}
+      }
+    }
+  }
+}

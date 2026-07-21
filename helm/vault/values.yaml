@@ -1,0 +1,98 @@
+replicaCount: 1
+
+image:
+  repository: hashicorp/vault
+  tag: "2.0.3"
+  digest: "sha256:a296a888b118615dc01d5f1a6846e6d4a7277946caaed5b447008fff5fe06b54"
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  automountServiceAccountToken: false
+
+podAnnotations:
+  linkerd.io/inject: "disabled"
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 100
+  runAsGroup: 1000
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+terminationGracePeriodSeconds: 30
+
+service:
+  port: 8200
+  clusterPort: 8201
+
+dataStorage:
+  storageClassName: standard-rwo
+  accessMode: ReadWriteOnce
+  size: 5Gi
+
+tls:
+  secretName: vault-tls
+  caKey: ca.crt
+  certKey: tls.crt
+  privateKeyKey: tls.key
+
+vault:
+  logLevel: info
+  defaultLeaseTtl: 1h
+  maxLeaseTtl: 24h
+
+probes:
+  startup:
+    failureThreshold: 30
+    periodSeconds: 5
+  liveness:
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 2
+
+demo:
+  enabled: false
+  credentialsSecretName: vault-demo-approle
+  roleIdKey: role-id
+  secretIdKey: secret-id
+  secretPath: kv/course-demo/test
+  secretApiPath: kv/data/course-demo/test
+  deniedApiPath: kv/data/outside/test
+  secretKey: message
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
