@@ -30,5 +30,17 @@ env:
     value: "http://guest-service.team-04.svc.cluster.local"
   - name: HOTEL_SERVICE_URL
     value: "http://hotel-service.team-04.svc.cluster.local"
+  # Keep the total budget above the per-attempt timeout so one slow dependency
+  # can be cut off and returned as a degraded signal instead of blocking the fan-out.
   - name: REQUEST_TIMEOUT_MS
-    value: "1500"
+    value: "5000"
+  - name: PER_ATTEMPT_TIMEOUT_MS
+    value: "2000"
+  - name: MAX_RETRIES
+    value: "3"
+  - name: RETRY_DELAY_MS
+    value: "200"
+  - name: MAX_RETRY_DELAY_MS
+    value: "1000"
+  - name: OTEL_ENDPOINT
+    value: "otel-collector-opentelemetry-collector.team-04.svc.cluster.local:4317"

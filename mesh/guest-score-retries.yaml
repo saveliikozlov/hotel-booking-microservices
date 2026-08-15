@@ -1,0 +1,35 @@
+apiVersion: linkerd.io/v1alpha2
+kind: ServiceProfile
+metadata:
+  name: guest-service.team-04.svc.cluster.local
+  namespace: team-04
+spec:
+  retryBudget:
+    retryRatio: 0.2
+    minRetriesPerSecond: 10
+    ttl: 10s
+  routes:
+    - name: GET /api/guests/{id}
+      condition:
+        method: GET
+        pathRegex: ^/api/guests/[^/]+$
+      isRetryable: true
+      timeout: 5s
+---
+apiVersion: linkerd.io/v1alpha2
+kind: ServiceProfile
+metadata:
+  name: hotel-service.team-04.svc.cluster.local
+  namespace: team-04
+spec:
+  retryBudget:
+    retryRatio: 0.2
+    minRetriesPerSecond: 10
+    ttl: 10s
+  routes:
+    - name: GET /api/rooms/{id}
+      condition:
+        method: GET
+        pathRegex: ^/api/rooms/[^/]+$
+      isRetryable: true
+      timeout: 5s

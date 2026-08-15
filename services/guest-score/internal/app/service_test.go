@@ -148,7 +148,7 @@ func TestEvaluateDeclinesWhenRoomIsMissing(t *testing.T) {
 	}
 }
 
-func TestEvaluateReturnsSignalUnavailableWhenSignalFails(t *testing.T) {
+func TestEvaluateReturnsDegradedResultWhenSignalFails(t *testing.T) {
 	guestID := uuid.New()
 	roomID := uuid.New()
 	svc := NewService(
@@ -157,14 +157,17 @@ func TestEvaluateReturnsSignalUnavailableWhenSignalFails(t *testing.T) {
 		func() time.Time { return fixedNow },
 	)
 
-	_, err := svc.Evaluate(context.Background(), EvaluationRequest{
+	got, err := svc.Evaluate(context.Background(), EvaluationRequest{
 		GuestID:    guestID,
 		RoomID:     roomID,
 		GuestCount: 1,
 		Nights:     1,
 	})
-	if !errors.Is(err, ErrSignalUnavailable) {
-		t.Fatalf("error = %v, want ErrSignalUnavailable", err)
+	if err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	if !got.Degraded || !sameStrings(got.Reasons, []string{"known_guest", "guest_signal_unavailable"}) {
+		t.Fatalf("evaluation = %+v, want degraded guest signal", got)
 	}
 }
 

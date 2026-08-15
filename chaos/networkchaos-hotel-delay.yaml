@@ -1,0 +1,29 @@
+# Hypothesis: adding 3 seconds of latency to HotelService will trigger the
+# 2-second per-attempt timeout. GuestScore should finish the GuestService leg
+# and return a degraded response within the 5-second total request budget.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: hotel-service-network-delay
+  namespace: team-04
+spec:
+  action: delay
+  mode: all
+  selector:
+    namespaces:
+      - team-04
+    labelSelectors:
+      app: guest-score-service
+  direction: to
+  target:
+    mode: all
+    selector:
+      namespaces:
+        - team-04
+      labelSelectors:
+        app: hotel-service
+  delay:
+    latency: 3s
+    correlation: "0"
+    jitter: 0ms
+  duration: 5m

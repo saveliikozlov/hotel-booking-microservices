@@ -48,6 +48,7 @@ type Evaluation struct {
 	Score    int       `json:"score"`
 	Decision string    `json:"decision"`
 	Reasons  []string  `json:"reasons"`
+	Degraded bool      `json:"degraded"`
 }
 
 type GuestClient interface {
