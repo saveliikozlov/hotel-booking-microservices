@@ -1,0 +1,10 @@
+replicaCount: 1
+
+ingress:
+  enabled: false
+
+hpa:
+  enabled: false
+
+meshCanary:
+  enabled: false

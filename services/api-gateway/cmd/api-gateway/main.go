@@ -12,9 +12,11 @@ import (
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/config"
 	gatewayproxy "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/proxy"
+	gatewayratelimit "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/ratelimit"
 	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/auth"
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/otel"
 )
 
 func main() {
@@ -23,6 +25,12 @@ func main() {
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
+	meterProvider, err := newGatewayMeterProvider(ctx)
+	if err != nil {
+		logger.Error("metrics setup error", "error", err)
+		os.Exit(1)
+	}
+	otel.SetMeterProvider(meterProvider)
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -51,9 +59,19 @@ func main() {
 		logger.Error("browser auth setup error", "error", err)
 		os.Exit(1)
 	}
+	rateLimitStore, redisClient, err := gatewayratelimit.NewRedisStore(cfg.RedisAddress, cfg.RedisPassword)
+	if err != nil {
+		logger.Error("rate-limit store setup error", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := redisClient.Close(); err != nil {
+			logger.Error("redis client close error", "error", err)
+		}
+	}()
 
 	router := chi.NewRouter()
-	health.RegisterLiveness(router)
+	router.Use(gatewayHTTPMiddleware())
 	router.Get("/login", func(w http.ResponseWriter, r *http.Request) {
 		browser.Challenge(w, r, "/")
 	})
@@ -63,7 +81,11 @@ func main() {
 		HotelServiceURL:      cfg.HotelServiceURL,
 		BookingServiceURL:    cfg.BookingServiceURL,
 		GuestScoreServiceURL: cfg.GuestScoreServiceURL,
-	}, gatewayauth.RequireUser(bearer, browser), gatewayauth.RequireRole("customer"))
+	},
+		gatewayauth.RequireUser(bearer, browser),
+		gatewayauth.RequireRole("customer"),
+		gatewayratelimit.New(rateLimitStore, cfg.RateLimit, logger),
+	)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),
@@ -73,6 +95,11 @@ func main() {
 		WriteTimeout:      20 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+	managementSrv := &http.Server{
+		Addr:              cfg.ManagementAddr(),
+		Handler:           health.NewHandler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 
 	go func() {
 		logger.Info("api-gateway listening", "addr", cfg.Addr())
@@ -81,12 +108,32 @@ func main() {
 			os.Exit(1)
 		}
 	}()
+	go func() {
+		logger.Info("api-gateway management listening", "addr", cfg.ManagementAddr())
+		if err := managementSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("management server error", "error", err)
+			stop()
+		}
+	}()
 
 	<-ctx.Done()
-	logger.Info("api-gateway shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	logger.Info("api-gateway shutting down",
+		"public_timeout", publicShutdownTimeout,
+		"management_timeout", managementShutdownTimeout,
+	)
+	if err := shutdownHTTPServer(srv, publicShutdownTimeout); err != nil {
 		logger.Error("shutdown error", "error", err)
+	}
+	metricsShutdownDone := make(chan error, 1)
+	go func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), managementShutdownTimeout)
+		defer cancel()
+		metricsShutdownDone <- meterProvider.Shutdown(shutdownCtx)
+	}()
+	if err := shutdownHTTPServer(managementSrv, managementShutdownTimeout); err != nil {
+		logger.Error("management shutdown error", "error", err)
+	}
+	if err := <-metricsShutdownDone; err != nil {
+		logger.Error("metrics shutdown error", "error", err)
 	}
 }

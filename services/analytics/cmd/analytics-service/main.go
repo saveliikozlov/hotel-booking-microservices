@@ -15,6 +15,7 @@ import (
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/config"
 	transport "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/analytics/internal/transport/http"
 	gatewayauth "github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/auth"
+	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/shared/platform/health"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -46,7 +47,6 @@ func main() {
 	}
 
 	router := chi.NewRouter()
-	transport.RegisterHealthRoutes(router, client, 2*time.Second)
 	transport.RegisterAuthenticatedRoutes(router, transport.NewHandler(service), bearer.Middleware, gatewayauth.RequireRole("admin"))
 
 	srv := &http.Server{
@@ -57,12 +57,24 @@ func main() {
 		WriteTimeout:      20 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+	managementSrv := &http.Server{
+		Addr:              cfg.ManagementAddr(),
+		Handler:           health.NewHandler(health.CheckFunc(client.Ping)),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 
 	go func() {
 		logger.Info("analytics-service listening", "addr", cfg.Addr())
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server error", "error", err)
 			os.Exit(1)
+		}
+	}()
+	go func() {
+		logger.Info("analytics-service management listening", "addr", cfg.ManagementAddr())
+		if err := managementSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("management server error", "error", err)
+			stop()
 		}
 	}()
 
@@ -72,5 +84,8 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("shutdown error", "error", err)
+	}
+	if err := managementSrv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("management shutdown error", "error", err)
 	}
 }

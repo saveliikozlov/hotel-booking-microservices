@@ -16,42 +16,94 @@ on:
         required: true
     outputs:
       image:
-        description: Artifact Registry image repository
+        description: Instructor Artifact Registry image repository
         value: ${{ jobs.build.outputs.image }}
+      gitops-image:
+        description: GitOps Artifact Registry image repository
+        value: ${{ jobs.build.outputs.gitops-image }}
+      gitops-image-tag:
+        description: Immutable sortable tag published for Flux image automation
+        value: ${{ jobs.build.outputs.gitops-image-tag }}
 
 env:
   REGISTRY: europe-central2-docker.pkg.dev
   PROJECT: kse-distributed-systems-2026
   REPO: kse-ds-registry
   NAMESPACE: team-04
+  GITOPS_REGISTRY: europe-north1-docker.pkg.dev
+  GITOPS_PROJECT: project-181c2e68-58a5-413a-94b
+  GITOPS_REPO: godep-dev
+  GITOPS_WIF_PROVIDER: projects/318136328314/locations/global/workloadIdentityPools/godep-dev-github/providers/github-actions
+  GITOPS_PUBLISHER_SERVICE_ACCOUNT: godep-dev-artifact-publisher@project-181c2e68-58a5-413a-94b.iam.gserviceaccount.com
 
 jobs:
   build:
     name: Build & Push Image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     outputs:
-      image: ${{ steps.build-push.outputs.image }}
+      image: ${{ steps.images.outputs.instructor_image }}
+      gitops-image: ${{ steps.images.outputs.gitops_image }}
+      gitops-image-tag: ${{ steps.images.outputs.gitops_image_tag }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Auth to Google Artifact Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: _json_key
           password: ${{ secrets.GAR_JSON_KEY }}
 
-      - name: Build and push image
-        id: build-push
+      - name: Define image coordinates
+        id: images
         run: |
-          IMAGE=${{ env.REGISTRY }}/${{ env.PROJECT }}/${{ env.REPO }}/${{ env.NAMESPACE }}/${{ inputs.service }}
+          INSTRUCTOR_IMAGE=${{ env.REGISTRY }}/${{ env.PROJECT }}/${{ env.REPO }}/${{ env.NAMESPACE }}/${{ inputs.service }}
+          GITOPS_IMAGE=${{ env.GITOPS_REGISTRY }}/${{ env.GITOPS_PROJECT }}/${{ env.GITOPS_REPO }}/${{ inputs.service }}
+          GITOPS_IMAGE_TAG=dev-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:12}
+
+          echo "INSTRUCTOR_IMAGE=$INSTRUCTOR_IMAGE" >> "$GITHUB_ENV"
+          echo "GITOPS_IMAGE=$GITOPS_IMAGE" >> "$GITHUB_ENV"
+          echo "GITOPS_IMAGE_TAG=$GITOPS_IMAGE_TAG" >> "$GITHUB_ENV"
+          echo "instructor_image=$INSTRUCTOR_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "gitops_image=$GITOPS_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "gitops_image_tag=$GITOPS_IMAGE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Build image
+        run: |
           docker build \
             -f ${{ inputs.dockerfile }} \
-            -t $IMAGE:${{ github.sha }} \
-            -t $IMAGE:latest \
+            -t "$INSTRUCTOR_IMAGE:${{ github.sha }}" \
+            -t "$INSTRUCTOR_IMAGE:latest" \
+            -t "$GITOPS_IMAGE:${{ github.sha }}" \
+            -t "$GITOPS_IMAGE:$GITOPS_IMAGE_TAG" \
             .
-          docker push $IMAGE:${{ github.sha }}
-          docker push $IMAGE:latest
-          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Push image to instructor registry
+        run: |
+          docker push "$INSTRUCTOR_IMAGE:${{ github.sha }}"
+          docker push "$INSTRUCTOR_IMAGE:latest"
+
+      - name: Authenticate to GitOps Google Cloud project
+        id: gitops-auth
+        uses: google-github-actions/auth@v3
+        with:
+          token_format: access_token
+          workload_identity_provider: ${{ env.GITOPS_WIF_PROVIDER }}
+          service_account: ${{ env.GITOPS_PUBLISHER_SERVICE_ACCOUNT }}
+
+      - name: Login to GitOps Artifact Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.GITOPS_REGISTRY }}
+          username: oauth2accesstoken
+          password: ${{ steps.gitops-auth.outputs.access_token }}
+
+      - name: Push image to GitOps registry
+        run: |
+          docker push "$GITOPS_IMAGE:${{ github.sha }}"
+          docker push "$GITOPS_IMAGE:$GITOPS_IMAGE_TAG"

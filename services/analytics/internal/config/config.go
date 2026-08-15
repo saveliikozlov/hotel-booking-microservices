@@ -8,6 +8,7 @@ import (
 
 type Config struct {
 	Port                              string
+	ManagementPort                    string
 	ClickHouseURL                     string
 	ClickHouseDatabase                string
 	ClickHouseUser                    string
@@ -25,6 +26,7 @@ func Load() (Config, error) {
 
 	cfg := Config{
 		Port:                              getenv("PORT", "8080"),
+		ManagementPort:                    getenv("MANAGEMENT_PORT", "8081"),
 		ClickHouseURL:                     getenv("CLICKHOUSE_URL", "http://localhost:8123"),
 		ClickHouseDatabase:                getenv("CLICKHOUSE_DATABASE", "team_04"),
 		ClickHouseUser:                    getenv("CLICKHOUSE_USER", "default"),
@@ -43,6 +45,8 @@ func Load() (Config, error) {
 }
 
 func (c Config) Addr() string { return fmt.Sprintf(":%s", c.Port) }
+
+func (c Config) ManagementAddr() string { return fmt.Sprintf(":%s", c.ManagementPort) }
 
 func getenv(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {

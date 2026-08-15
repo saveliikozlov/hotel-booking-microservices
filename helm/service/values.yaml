@@ -11,6 +11,15 @@ service:
   port: 80
   targetPort: 8080
 
+managementPort: 8081
+
+podAnnotations: {}
+
+terminationGracePeriodSeconds: 30
+
+lifecycle:
+  preStopSleepSeconds: 0
+
 ingress:
   enabled: true
   host: ""  # e.g. <service>.34.116.253.250.nip.io
@@ -38,6 +47,31 @@ readinessProbe:
   timeoutSeconds: 3
   failureThreshold: 3
 
+hpa:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+meshCanary:
+  enabled: false
+  weight: 0
+  canaryServiceName: ""
+
+keda:
+  enabled: false
+  minReplicaCount: 0
+  maxReplicaCount: 6
+  pollingInterval: 5
+  cooldownPeriod: 30
+  rabbitmq:
+    host: ""
+    queueName: ""
+    value: "5"
+    authSecretName: ""
+    usernameKey: username
+    passwordKey: password
+
 migrations:
   enabled: true
 
@@ -49,4 +83,7 @@ serviceAccountName: ""
 
 cloudSqlProxy:
   enabled: false
+  autoIamAuthn: false
+  privateIp: false
+  image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.14.2
   instanceConnectionName: ""  # e.g. project:region:instance

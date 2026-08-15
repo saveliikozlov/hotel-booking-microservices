@@ -23,6 +23,7 @@ on:
       - '.github/workflows/reusable-build-service.yml'
       - '.github/workflows/reusable-deploy-service.yml'
       - '.github/workflows/reusable-topology-gate.yml'
+      - '.github/workflows/reusable-publish-chart.yml'
   pull_request:
     branches: [develop]
     paths:
@@ -51,6 +52,10 @@ on:
       - '.github/workflows/reusable-deploy-service.yml'
       - '.github/workflows/reusable-topology-gate.yml'
 
+permissions:
+  contents: read
+  id-token: write
+
 jobs:
   changes:
     name: Detect affected components
@@ -68,6 +73,7 @@ jobs:
       hotel: ${{ steps.filter.outputs.hotel }}
       notification: ${{ steps.filter.outputs.notification }}
       topology: ${{ steps.filter.outputs.topology }}
+      chart: ${{ steps.filter.outputs.chart }}
 
     steps:
       - name: Checkout
@@ -161,6 +167,10 @@ jobs:
               - 'go.sum'
               - '.github/workflows/deploy.yml'
               - '.github/workflows/reusable-topology-gate.yml'
+            chart:
+              - 'helm/service/**'
+              - '.github/workflows/deploy.yml'
+              - '.github/workflows/reusable-publish-chart.yml'
 
   ci:
     name: Build & Test
@@ -350,4 +360,13 @@ jobs:
       values-file: services/notification/helm-values.yaml
       image: ${{ needs.build-notification.outputs.image }}
       image-tag: ${{ github.sha }}
+    secrets: inherit
+
+  publish-chart:
+    name: Publish service chart
+    needs: [changes, ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.chart == 'true' && needs.ci.result == 'success'
+    uses: ./.github/workflows/reusable-publish-chart.yml
+    with:
+      chart: helm/service
     secrets: inherit

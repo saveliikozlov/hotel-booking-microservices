@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/SE610-Distributed-Systems-2-26/hotel-booking-system/services/api-gateway/internal/config"
 )
@@ -16,6 +17,9 @@ func TestLoadDefaultsPort(t *testing.T) {
 	}
 	if cfg.Addr() != ":8080" {
 		t.Fatalf("Addr = %q, want :8080", cfg.Addr())
+	}
+	if cfg.ManagementAddr() != ":8081" {
+		t.Fatalf("ManagementAddr = %q, want :8081", cfg.ManagementAddr())
 	}
 	if cfg.HotelServiceURL != "http://hotel-service.team-04.svc.cluster.local" {
 		t.Fatalf("HotelServiceURL = %q", cfg.HotelServiceURL)
@@ -35,16 +39,29 @@ func TestLoadDefaultsPort(t *testing.T) {
 	if cfg.OIDCBackchannelInsecureSkipVerify {
 		t.Fatal("OIDCBackchannelInsecureSkipVerify = true, want false")
 	}
+	if cfg.RateLimit.Limit != 10 || cfg.RateLimit.Period != time.Second {
+		t.Fatalf("RateLimit = %+v, want 10 requests per second", cfg.RateLimit)
+	}
+	if cfg.RedisAddress != "redis-master.team-04.svc.cluster.local:6379" {
+		t.Fatalf("RedisAddress = %q", cfg.RedisAddress)
+	}
+	if cfg.RedisPassword != "" {
+		t.Fatalf("RedisPassword = %q, want empty default", cfg.RedisPassword)
+	}
 }
 
 func TestLoadReadsEnv(t *testing.T) {
 	t.Setenv("PORT", "9000")
+	t.Setenv("MANAGEMENT_PORT", "9001")
 	t.Setenv("HOTEL_SERVICE_URL", "http://hotel.internal")
 	t.Setenv("BOOKING_SERVICE_URL", "http://booking.internal")
 	t.Setenv("GUEST_SCORE_SERVICE_URL", "http://guest-score.internal")
 	t.Setenv("OIDC_ISSUER_URL", "https://issuer.example/realms/team-04")
 	t.Setenv("OIDC_AUDIENCE", "api-client")
 	t.Setenv("OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY", "true")
+	t.Setenv("RATE_LIMIT", "25-M")
+	t.Setenv("REDIS_ADDRESS", "redis.internal:6380")
+	t.Setenv("REDIS_PASSWORD", "redis-secret")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -55,6 +72,9 @@ func TestLoadReadsEnv(t *testing.T) {
 	}
 	if cfg.Addr() != ":9000" {
 		t.Fatalf("Addr = %q, want :9000", cfg.Addr())
+	}
+	if cfg.ManagementAddr() != ":9001" {
+		t.Fatalf("ManagementAddr = %q, want :9001", cfg.ManagementAddr())
 	}
 	if cfg.HotelServiceURL != "http://hotel.internal" {
 		t.Fatalf("HotelServiceURL = %q", cfg.HotelServiceURL)
@@ -74,6 +94,15 @@ func TestLoadReadsEnv(t *testing.T) {
 	if !cfg.OIDCBackchannelInsecureSkipVerify {
 		t.Fatal("OIDCBackchannelInsecureSkipVerify = false, want true")
 	}
+	if cfg.RateLimit.Limit != 25 || cfg.RateLimit.Period != time.Minute {
+		t.Fatalf("RateLimit = %+v, want 25 requests per minute", cfg.RateLimit)
+	}
+	if cfg.RedisAddress != "redis.internal:6380" {
+		t.Fatalf("RedisAddress = %q", cfg.RedisAddress)
+	}
+	if cfg.RedisPassword != "redis-secret" {
+		t.Fatalf("RedisPassword = %q", cfg.RedisPassword)
+	}
 }
 
 func TestLoadRejectsInvalidBoolEnv(t *testing.T) {
@@ -81,6 +110,22 @@ func TestLoadRejectsInvalidBoolEnv(t *testing.T) {
 
 	if _, err := config.Load(); err == nil {
 		t.Fatal("Load should reject invalid OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY")
+	}
+}
+
+func TestLoadRejectsInvalidRateLimit(t *testing.T) {
+	t.Setenv("RATE_LIMIT", "ten-per-second")
+
+	if _, err := config.Load(); err == nil {
+		t.Fatal("Load should reject invalid RATE_LIMIT")
+	}
+}
+
+func TestLoadRejectsZeroRateLimit(t *testing.T) {
+	t.Setenv("RATE_LIMIT", "0-S")
+
+	if _, err := config.Load(); err == nil {
+		t.Fatal("Load should reject zero RATE_LIMIT")
 	}
 }
 

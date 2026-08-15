@@ -1,3 +1,14 @@
+{{- $terminationGracePeriodSeconds := int .Values.terminationGracePeriodSeconds }}
+{{- $preStopSleepSeconds := int .Values.lifecycle.preStopSleepSeconds }}
+{{- if lt $terminationGracePeriodSeconds 1 }}
+{{- fail "terminationGracePeriodSeconds must be greater than zero" }}
+{{- end }}
+{{- if lt $preStopSleepSeconds 0 }}
+{{- fail "lifecycle.preStopSleepSeconds cannot be negative" }}
+{{- end }}
+{{- if and (gt $preStopSleepSeconds 0) (ge $preStopSleepSeconds $terminationGracePeriodSeconds) }}
+{{- fail "lifecycle.preStopSleepSeconds must be less than terminationGracePeriodSeconds" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,18 +23,34 @@ spec:
       app: {{ .Release.Name }}
   template:
     metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       labels:
         app: {{ .Release.Name }}
     spec:
       {{- if .Values.serviceAccountName }}
       serviceAccountName: {{ .Values.serviceAccountName }}
       {{- end }}
+      terminationGracePeriodSeconds: {{ $terminationGracePeriodSeconds }}
       containers:
         - name: {{ .Release.Name }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if gt $preStopSleepSeconds 0 }}
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - {{ printf "sleep %d" $preStopSleepSeconds | quote }}
+          {{- end }}
           ports:
             - containerPort: {{ .Values.service.targetPort }}
+            - name: management
+              containerPort: {{ .Values.managementPort }}
           env:
             {{- range .Values.env }}
             - name: {{ .name }}
@@ -45,27 +72,27 @@ spec:
               memory: {{ .Values.resources.limits.memory }}
           startupProbe:
             httpGet:
-              path: /readyz
-              port: {{ .Values.service.targetPort }}
+              path: /health/live
+              port: {{ .Values.managementPort }}
             failureThreshold: {{ .Values.startupProbe.failureThreshold }}
             periodSeconds: {{ .Values.startupProbe.periodSeconds }}
           livenessProbe:
             httpGet:
-              path: /healthz
-              port: {{ .Values.service.targetPort }}
+              path: /health/live
+              port: {{ .Values.managementPort }}
             periodSeconds: {{ .Values.livenessProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.livenessProbe.timeoutSeconds }}
             failureThreshold: {{ .Values.livenessProbe.failureThreshold }}
           readinessProbe:
             httpGet:
-              path: /readyz
-              port: {{ .Values.service.targetPort }}
+              path: /health/ready
+              port: {{ .Values.managementPort }}
             periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.readinessProbe.timeoutSeconds }}
             failureThreshold: {{ .Values.readinessProbe.failureThreshold }}
         {{- if .Values.cloudSqlProxy.enabled }}
         - name: cloud-sql-proxy
-          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.14.2
+          image: {{ .Values.cloudSqlProxy.image }}
           args:
             - "--structured-logs"
             - "--health-check"
@@ -74,6 +101,9 @@ spec:
             - "--port=5432"
             {{- if .Values.cloudSqlProxy.autoIamAuthn }}
             - "--auto-iam-authn"
+            {{- end }}
+            {{- if .Values.cloudSqlProxy.privateIp }}
+            - "--private-ip"
             {{- end }}
             - {{ .Values.cloudSqlProxy.instanceConnectionName | quote }}
           startupProbe:

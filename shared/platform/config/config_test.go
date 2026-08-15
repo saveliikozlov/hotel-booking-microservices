@@ -129,6 +129,9 @@ func TestLoadNotificationDefaults(t *testing.T) {
 	if cfg.Port != "8080" {
 		t.Errorf("Port = %q, want 8080", cfg.Port)
 	}
+	if cfg.ManagementPort != "8081" || cfg.ManagementAddr() != ":8081" {
+		t.Errorf("management address = %q, want :8081", cfg.ManagementAddr())
+	}
 	if cfg.RabbitMQHost != "localhost" || cfg.RabbitMQPort != "5672" ||
 		cfg.RabbitMQUser != "guest" || cfg.RabbitMQPassword != "guest" || cfg.RabbitMQVhost != "/" {
 		t.Errorf("rabbitmq defaults wrong: %+v", cfg)
@@ -140,6 +143,7 @@ func TestLoadNotificationDefaults(t *testing.T) {
 
 func TestLoadNotificationReadsEnv(t *testing.T) {
 	t.Setenv("PORT", "5004")
+	t.Setenv("MANAGEMENT_PORT", "9081")
 	t.Setenv("RABBITMQ_HOST", "rabbit.example")
 	t.Setenv("OTEL_ENDPOINT", "otel:4317")
 	t.Setenv("NOTIFICATION_MAX_RETRIES", "5")
@@ -150,6 +154,9 @@ func TestLoadNotificationReadsEnv(t *testing.T) {
 	}
 	if cfg.Port != "5004" {
 		t.Errorf("Port = %q, want 5004", cfg.Port)
+	}
+	if cfg.ManagementPort != "9081" || cfg.ManagementAddr() != ":9081" {
+		t.Errorf("management address = %q, want :9081", cfg.ManagementAddr())
 	}
 	if cfg.RabbitMQHost != "rabbit.example" {
 		t.Errorf("RabbitMQHost = %q, want rabbit.example", cfg.RabbitMQHost)

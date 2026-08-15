@@ -91,11 +91,7 @@ func main() {
 		logger.Error("rabbitmq config error", "error", err)
 		os.Exit(1)
 	}
-	rabbitConn, err := amqp.Dial(rabbitURI.String())
-	if err != nil {
-		logger.Error("rabbitmq connect", "error", err)
-		os.Exit(1)
-	}
+	rabbitConn := notificationrabbit.NewConnection(rabbitURI.String(), logger)
 	defer func() { _ = rabbitConn.Close() }()
 
 	metrics, err := notificationrabbit.NewMetrics(otel.Meter(serviceName))
@@ -110,9 +106,24 @@ func main() {
 	consumerDone := make(chan struct{})
 	go func() {
 		defer close(consumerDone)
-		if err := consumer.Start(ctx); err != nil {
-			logger.Error("notification consumer error", "error", err)
-			os.Exit(1)
+		backoff := time.Second
+		for {
+			err := consumer.Start(ctx)
+			if ctx.Err() != nil {
+				if err != nil {
+					logger.Error("notification consumer drain failed", "error", err)
+				}
+				return
+			}
+			logger.Error("notification consumer stopped; retrying", "error", err, "backoff", backoff)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			if backoff *= 2; backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
 		}
 	}()
 
@@ -124,12 +135,24 @@ func main() {
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+	managementSrv := &http.Server{
+		Addr:              cfg.ManagementAddr(),
+		Handler:           newManagementHandler(rabbitConn),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 
 	go func() {
 		logger.Info("notification-service listening", "addr", cfg.Addr())
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server error", "error", err)
 			os.Exit(1)
+		}
+	}()
+	go func() {
+		logger.Info("notification-service management listening", "addr", cfg.ManagementAddr())
+		if err := managementSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("management server error", "error", err)
+			stop()
 		}
 	}()
 
@@ -140,14 +163,17 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("shutdown error", "error", err)
 	}
+	if err := managementSrv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("management shutdown error", "error", err)
+	}
 	<-consumerDone
 }
 
 func newRouter() http.Handler {
-	r := chi.NewRouter()
-	health.RegisterLiveness(r)
-	return r
+	return chi.NewRouter()
 }
+
+func newManagementHandler(checker health.Checker) http.Handler { return health.NewHandler(checker) }
 
 func amqpURIFromConfig(cfg config.NotificationConfig) (amqp.URI, error) {
 	rabbitPort, err := strconv.Atoi(cfg.RabbitMQPort)

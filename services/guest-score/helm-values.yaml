@@ -1,4 +1,4 @@
-replicaCount: 1
+replicaCount: 2
 
 image:
   pullPolicy: Always
@@ -9,9 +9,14 @@ service:
   targetPort: 8080
 
 ingress:
-  enabled: true
+  enabled: false
   host: team-04.guest-score.34.116.253.250.nip.io
   ingressClassName: nginx
+
+meshCanary:
+  enabled: false
+  weight: 20
+  canaryServiceName: guest-score-service-canary
 
 migrations:
   enabled: false

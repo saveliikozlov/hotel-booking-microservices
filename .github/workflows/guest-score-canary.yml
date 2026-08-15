@@ -1,0 +1,274 @@
+name: GuestScore canary
+
+on:
+  workflow_dispatch:
+    inputs:
+      bake_seconds:
+        description: Seconds to keep 20% traffic on the canary before the health check
+        required: true
+        default: "60"
+        type: string
+      simulate_unhealthy:
+        description: Scale the canary to zero after the bake to exercise rollback
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  NAMESPACE: team-04
+  STABLE_RELEASE: guest-score-service
+  CANARY_RELEASE: guest-score-service-canary
+  CANARY_WEIGHT: "20"
+  HELM_TIMEOUT: 5m
+
+jobs:
+  build_candidate:
+    name: Build candidate image
+    uses: ./.github/workflows/reusable-build-service.yml
+    with:
+      service: guest-score-service
+      dockerfile: services/guest-score/Dockerfile
+    secrets: inherit
+
+  canary:
+    name: Bake, check, and promote or roll back
+    needs: build_candidate
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-guest-score-service-team-04
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        run: |
+          echo "${{ secrets.KUBECONFIG_DATA }}" | base64 -d > /tmp/kubeconfig.yaml
+          echo "KUBECONFIG=/tmp/kubeconfig.yaml" >> "$GITHUB_ENV"
+
+      - name: Validate inputs
+        env:
+          BAKE_SECONDS: ${{ inputs.bake_seconds }}
+        run: |
+          if [[ ! "$BAKE_SECONDS" =~ ^[0-9]+$ ]] || (( BAKE_SECONDS < 1 )); then
+            echo "bake_seconds must be a positive integer" >&2
+            exit 1
+          fi
+
+      - name: Record stable image
+        id: stable
+        run: |
+          STABLE_IMAGE=$(kubectl get deployment "$STABLE_RELEASE" \
+            -n "$NAMESPACE" \
+            -o "jsonpath={.spec.template.spec.containers[?(@.name==\"$STABLE_RELEASE\")].image}")
+          test -n "$STABLE_IMAGE"
+          CANDIDATE_IMAGE="${{ needs.build_candidate.outputs.image }}:${{ github.sha }}"
+          if [[ "$STABLE_IMAGE" == "$CANDIDATE_IMAGE" ]]; then
+            echo "Candidate is already deployed as stable: $CANDIDATE_IMAGE" >&2
+            exit 1
+          fi
+          echo "image=$STABLE_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "Stable image before canary: $STABLE_IMAGE"
+          echo "Candidate image: $CANDIDATE_IMAGE"
+
+      - name: Deploy one canary replica
+        run: |
+          helm upgrade --install "$CANARY_RELEASE" ./helm/service \
+            --namespace "$NAMESPACE" \
+            --values services/guest-score/helm-values.yaml \
+            --values services/guest-score/helm-values-canary.yaml \
+            --set-string image.repository="${{ needs.build_candidate.outputs.image }}" \
+            --set-string image.tag="${{ github.sha }}" \
+            --atomic \
+            --wait \
+            --timeout "$HELM_TIMEOUT"
+
+          kubectl rollout status deployment/"$CANARY_RELEASE" \
+            -n "$NAMESPACE" \
+            --timeout="$HELM_TIMEOUT"
+
+      - name: Shift 20 percent traffic to canary
+        run: |
+          helm upgrade "$STABLE_RELEASE" ./helm/service \
+            --namespace "$NAMESPACE" \
+            --reuse-values \
+            --set meshCanary.enabled=true \
+            --set meshCanary.weight="$CANARY_WEIGHT" \
+            --set-string meshCanary.canaryServiceName="$CANARY_RELEASE" \
+            --atomic \
+            --wait \
+            --timeout "$HELM_TIMEOUT"
+
+          kubectl get httproute.policy.linkerd.io "$STABLE_RELEASE-canary" \
+            -n "$NAMESPACE" \
+            -o yaml
+
+      - name: Bake canary
+        env:
+          BAKE_SECONDS: ${{ inputs.bake_seconds }}
+        run: |
+          echo "Baking canary at ${CANARY_WEIGHT}% traffic for ${BAKE_SECONDS}s"
+          echo "Keep valid booking creation traffic running through ApiGateway during this period"
+          sleep "$BAKE_SECONDS"
+
+      - name: Simulate unhealthy canary
+        if: ${{ inputs.simulate_unhealthy }}
+        run: |
+          helm upgrade "$CANARY_RELEASE" ./helm/service \
+            --namespace "$NAMESPACE" \
+            --reuse-values \
+            --set replicaCount=0 \
+            --atomic \
+            --wait \
+            --timeout "$HELM_TIMEOUT"
+
+      - name: Check canary health
+        id: health
+        run: |
+          DESIRED=$(kubectl get deployment "$CANARY_RELEASE" \
+            -n "$NAMESPACE" \
+            -o jsonpath='{.spec.replicas}')
+          AVAILABLE=$(kubectl get deployment "$CANARY_RELEASE" \
+            -n "$NAMESPACE" \
+            -o jsonpath='{.status.availableReplicas}')
+          AVAILABLE=${AVAILABLE:-0}
+          echo "desired=$DESIRED" >> "$GITHUB_OUTPUT"
+          echo "available=$AVAILABLE" >> "$GITHUB_OUTPUT"
+
+          kubectl get deployment "$STABLE_RELEASE" "$CANARY_RELEASE" \
+            -n "$NAMESPACE" \
+            -o wide
+
+          if [[ "$DESIRED" == "1" && "$AVAILABLE" == "1" ]]; then
+            echo "healthy=true" >> "$GITHUB_OUTPUT"
+            echo "Canary health check passed: 1/1 available"
+          else
+            echo "healthy=false" >> "$GITHUB_OUTPUT"
+            echo "Canary health check failed: desired=$DESIRED available=$AVAILABLE"
+          fi
+
+      - name: Promote healthy canary
+        id: promote
+        if: ${{ steps.health.outputs.healthy == 'true' }}
+        run: |
+          helm upgrade "$STABLE_RELEASE" ./helm/service \
+            --namespace "$NAMESPACE" \
+            --reuse-values \
+            --set-string image.repository="${{ needs.build_candidate.outputs.image }}" \
+            --set-string image.tag="${{ github.sha }}" \
+            --set meshCanary.enabled=true \
+            --set meshCanary.weight="$CANARY_WEIGHT" \
+            --set-string meshCanary.canaryServiceName="$CANARY_RELEASE" \
+            --atomic \
+            --wait \
+            --timeout "$HELM_TIMEOUT"
+
+          kubectl rollout status deployment/"$STABLE_RELEASE" \
+            -n "$NAMESPACE" \
+            --timeout="$HELM_TIMEOUT"
+
+          helm upgrade "$STABLE_RELEASE" ./helm/service \
+            --namespace "$NAMESPACE" \
+            --reuse-values \
+            --set meshCanary.enabled=false \
+            --atomic \
+            --wait \
+            --timeout "$HELM_TIMEOUT"
+
+          helm uninstall "$CANARY_RELEASE" \
+            --namespace "$NAMESPACE" \
+            --ignore-not-found \
+            --wait \
+            --timeout "$HELM_TIMEOUT"
+
+          PROMOTED_IMAGE=$(kubectl get deployment "$STABLE_RELEASE" \
+            -n "$NAMESPACE" \
+            -o "jsonpath={.spec.template.spec.containers[?(@.name==\"$STABLE_RELEASE\")].image}")
+          EXPECTED_IMAGE="${{ needs.build_candidate.outputs.image }}:${{ github.sha }}"
+          test "$PROMOTED_IMAGE" = "$EXPECTED_IMAGE"
+          ! kubectl get deployment "$CANARY_RELEASE" -n "$NAMESPACE"
+          echo "Canary Deployment removed"
+          ! kubectl get httproute.policy.linkerd.io "$STABLE_RELEASE-canary" -n "$NAMESPACE"
+          echo "Canary HTTPRoute removed; stable receives 100% of traffic"
+          echo "Stable image after promotion: $PROMOTED_IMAGE"
+
+          echo "### Canary promoted" >> "$GITHUB_STEP_SUMMARY"
+          echo "Stable image: \`$PROMOTED_IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Canary release and HTTPRoute removed." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Roll back unhealthy canary
+        id: rollback
+        if: ${{ steps.health.outputs.healthy == 'false' }}
+        run: |
+          helm upgrade "$STABLE_RELEASE" ./helm/service \
+            --namespace "$NAMESPACE" \
+            --reuse-values \
+            --set meshCanary.enabled=false \
+            --atomic \
+            --wait \
+            --timeout "$HELM_TIMEOUT"
+
+          helm uninstall "$CANARY_RELEASE" \
+            --namespace "$NAMESPACE" \
+            --ignore-not-found \
+            --wait \
+            --timeout "$HELM_TIMEOUT"
+
+          STABLE_IMAGE=$(kubectl get deployment "$STABLE_RELEASE" \
+            -n "$NAMESPACE" \
+            -o "jsonpath={.spec.template.spec.containers[?(@.name==\"$STABLE_RELEASE\")].image}")
+          test "$STABLE_IMAGE" = "${{ steps.stable.outputs.image }}"
+          ! kubectl get deployment "$CANARY_RELEASE" -n "$NAMESPACE"
+          echo "Canary Deployment removed"
+          ! kubectl get httproute.policy.linkerd.io "$STABLE_RELEASE-canary" -n "$NAMESPACE"
+          echo "Canary HTTPRoute removed; stable receives 100% of traffic"
+          echo "Stable image before canary: ${{ steps.stable.outputs.image }}"
+          echo "Stable image after rollback: $STABLE_IMAGE"
+
+          echo "### Canary rolled back" >> "$GITHUB_STEP_SUMMARY"
+          echo "Health check: failed (${{ steps.health.outputs.available }}/${{ steps.health.outputs.desired }} available)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Stable image before: \`${{ steps.stable.outputs.image }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Stable image after: \`$STABLE_IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Canary release and HTTPRoute removed." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up failed run
+        if: ${{ (failure() || cancelled()) && steps.stable.outputs.image != '' }}
+        continue-on-error: true
+        run: |
+          set +e
+
+          helm upgrade "$STABLE_RELEASE" ./helm/service \
+            --namespace "$NAMESPACE" \
+            --reuse-values \
+            --set meshCanary.enabled=false \
+            --wait \
+            --timeout "$HELM_TIMEOUT"
+
+          helm uninstall "$CANARY_RELEASE" \
+            --namespace "$NAMESPACE" \
+            --ignore-not-found \
+            --wait \
+            --timeout "$HELM_TIMEOUT"
+
+          CURRENT_IMAGE=$(kubectl get deployment "$STABLE_RELEASE" \
+            -n "$NAMESPACE" \
+            -o "jsonpath={.spec.template.spec.containers[?(@.name==\"$STABLE_RELEASE\")].image}")
+          ORIGINAL_IMAGE="${{ steps.stable.outputs.image }}"
+
+          if [[ -n "$CURRENT_IMAGE" && "$CURRENT_IMAGE" != "$ORIGINAL_IMAGE" ]]; then
+            ORIGINAL_REPOSITORY=${ORIGINAL_IMAGE%:*}
+            ORIGINAL_TAG=${ORIGINAL_IMAGE##*:}
+            helm upgrade "$STABLE_RELEASE" ./helm/service \
+              --namespace "$NAMESPACE" \
+              --reuse-values \
+              --set-string image.repository="$ORIGINAL_REPOSITORY" \
+              --set-string image.tag="$ORIGINAL_TAG" \
+              --set meshCanary.enabled=false \
+              --wait \
+              --timeout "$HELM_TIMEOUT"
+          fi

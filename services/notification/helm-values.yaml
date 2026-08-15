@@ -18,6 +18,22 @@ migrations:
 
 serviceAccountName: notification-service
 
+terminationGracePeriodSeconds: 45
+
+keda:
+  enabled: true
+  minReplicaCount: 0
+  maxReplicaCount: 6
+  pollingInterval: 5
+  cooldownPeriod: 30
+  rabbitmq:
+    host: "amqp://rabbitmq.messaging.svc.cluster.local:5672/%2Fteam-04"
+    queueName: "team-04.notification.commands"
+    value: "5"
+    authSecretName: notification-rabbitmq
+    usernameKey: username
+    passwordKey: password
+
 env:
   - name: PORT
     value: "5004"

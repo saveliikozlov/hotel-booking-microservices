@@ -1,0 +1,59 @@
+name: Reusable service chart publish
+
+on:
+  workflow_call:
+    inputs:
+      chart:
+        description: Path to the Helm chart to package and publish
+        required: false
+        type: string
+        default: helm/service
+
+env:
+  GITOPS_REGISTRY: europe-north1-docker.pkg.dev
+  GITOPS_PROJECT: project-181c2e68-58a5-413a-94b
+  GITOPS_REPO: godep-dev
+  GITOPS_WIF_PROVIDER: projects/318136328314/locations/global/workloadIdentityPools/godep-dev-github/providers/github-actions
+  GITOPS_PUBLISHER_SERVICE_ACCOUNT: godep-dev-artifact-publisher@project-181c2e68-58a5-413a-94b.iam.gserviceaccount.com
+
+jobs:
+  publish:
+    name: Package & Push OCI Chart
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to GitOps Google Cloud project
+        id: gitops-auth
+        uses: google-github-actions/auth@v3
+        with:
+          token_format: access_token
+          workload_identity_provider: ${{ env.GITOPS_WIF_PROVIDER }}
+          service_account: ${{ env.GITOPS_PUBLISHER_SERVICE_ACCOUNT }}
+
+      - name: Login to GitOps Artifact Registry (Helm)
+        run: |
+          echo "${{ steps.gitops-auth.outputs.access_token }}" | \
+            helm registry login "$GITOPS_REGISTRY" \
+              --username oauth2accesstoken --password-stdin
+
+      - name: Package and push chart if version is new
+        run: |
+          set -euo pipefail
+          chart_version="$(yq -r '.version' "${{ inputs.chart }}/Chart.yaml")"
+          charts_ref="oci://$GITOPS_REGISTRY/$GITOPS_PROJECT/$GITOPS_REPO/charts"
+          chart_name="$(yq -r '.name' "${{ inputs.chart }}/Chart.yaml")"
+
+          if helm pull "$charts_ref/$chart_name" --version "$chart_version" \
+               --destination "$(mktemp -d)" >/dev/null 2>&1; then
+            echo "Chart $chart_name-$chart_version already published; skipping."
+            exit 0
+          fi
+
+          helm package "${{ inputs.chart }}" --destination dist
+          helm push "dist/$chart_name-$chart_version.tgz" "$charts_ref"
+          echo "Published $chart_name-$chart_version"

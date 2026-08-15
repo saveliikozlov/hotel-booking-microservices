@@ -9,6 +9,7 @@ import (
 
 type Config struct {
 	Port                              string
+	ManagementPort                    string
 	AnalyticsServiceURL               string
 	HotelServiceURL                   string
 	OIDCIssuerURL                     string
@@ -27,6 +28,7 @@ func Load() (Config, error) {
 
 	return Config{
 		Port:                              getenv("PORT", "8080"),
+		ManagementPort:                    getenv("MANAGEMENT_PORT", "8081"),
 		AnalyticsServiceURL:               getenv("ANALYTICS_SERVICE_URL", "http://analytics-service.team-04.svc.cluster.local"),
 		HotelServiceURL:                   getenv("HOTEL_SERVICE_URL", "http://hotel-service.team-04.svc.cluster.local"),
 		OIDCIssuerURL:                     getenv("OIDC_ISSUER_URL", "https://keycloak.34.116.253.250.nip.io/realms/team-04"),
@@ -41,6 +43,8 @@ func Load() (Config, error) {
 func (c Config) Addr() string {
 	return fmt.Sprintf(":%s", c.Port)
 }
+
+func (c Config) ManagementAddr() string { return fmt.Sprintf(":%s", c.ManagementPort) }
 
 func (c Config) RedirectURL() string {
 	return strings.TrimRight(c.GatewayBaseURL, "/") + "/signin-oidc"

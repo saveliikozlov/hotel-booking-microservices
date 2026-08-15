@@ -1,4 +1,10 @@
-replicaCount: 1
+replicaCount: 2
+
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
 
 image:
   pullPolicy: Always
@@ -13,14 +19,38 @@ ingress:
   host: team-04.api.34.116.253.250.nip.io
   ingressClassName: nginx
 
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
 migrations:
   enabled: false
 
 serviceAccountName: api-gateway
 
+podAnnotations:
+  config.alpha.linkerd.io/proxy-wait-before-exit-seconds: "30"
+
+terminationGracePeriodSeconds: 35
+
+lifecycle:
+  preStopSleepSeconds: 10
+
 env:
   - name: PORT
     value: "8080"
+  - name: OTEL_EXPORTER_OTLP_ENDPOINT
+    value: "http://otel-collector-opentelemetry-collector:4317"
+  - name: OTEL_EXPORTER_OTLP_PROTOCOL
+    value: "grpc"
+  - name: OTEL_SERVICE_NAME
+    value: "api-gateway"
+  - name: OTEL_RESOURCE_ATTRIBUTES
+    value: "deployment.environment=production,service.version=v1"
   - name: HOTEL_SERVICE_URL
     value: "http://hotel-service.team-04.svc.cluster.local"
   - name: BOOKING_SERVICE_URL
@@ -37,8 +67,15 @@ env:
     value: "https://team-04.api.34.116.253.250.nip.io"
   - name: OIDC_BACKCHANNEL_INSECURE_SKIP_VERIFY
     value: "true"
+  - name: RATE_LIMIT
+    value: "10-S"
+  - name: REDIS_ADDRESS
+    value: "redis-master.team-04.svc.cluster.local:6379"
 
 envFromSecrets:
   - name: OIDC_CLIENT_SECRET
     secretName: gateway-oidc-secret
     secretKey: Oidc__ClientSecret
+  - name: REDIS_PASSWORD
+    secretName: redis
+    secretKey: redis-password
