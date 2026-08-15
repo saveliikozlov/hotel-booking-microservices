@@ -247,10 +247,10 @@ func TestConsumerCancelsThenAcksInFlightDeliveryBeforeClosing(t *testing.T) {
 	channel := newDrainChannel(events)
 	handling := make(chan struct{})
 	finish := make(chan struct{})
-	consumer := NewConsumer(nil, HandlerFunc(func(context.Context, contract.BookingConfirmed) error {
+	consumer := NewConsumer(nil, HandlerFunc(func(ctx context.Context, _ contract.BookingConfirmed) error {
 		close(handling)
 		<-finish
-		return nil
+		return ctx.Err()
 	}), 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	consumer.openChannel = func() (deliveryChannel, error) { return channel, nil }
 

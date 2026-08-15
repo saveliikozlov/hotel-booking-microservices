@@ -69,8 +69,13 @@ env:
     value: "true"
   - name: RATE_LIMIT
     value: "10-S"
+  - name: REDIS_ADDRESS
+    value: "redis-master.team-04.svc.cluster.local:6379"
 
 envFromSecrets:
   - name: OIDC_CLIENT_SECRET
     secretName: gateway-oidc-secret
     secretKey: Oidc__ClientSecret
+  - name: REDIS_PASSWORD
+    secretName: redis
+    secretKey: redis-password
